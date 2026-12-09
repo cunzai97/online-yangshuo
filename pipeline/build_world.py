@@ -8,6 +8,7 @@ import array
 import json
 import math
 import os
+import random
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LON0, LAT0 = 110.45, 24.75
@@ -52,6 +53,8 @@ def to_local(lon, lat):
 
 def main():
     dem = Dem()
+    rng = random.Random(42)
+    rng2 = random.Random(43)
     src = json.load(open(os.path.join(ROOT, "raw", "merged.json")))
 
     def bheight(tags):
@@ -81,11 +84,18 @@ def main():
         if len(pts) < 3:
             continue
         tags = e.get("tags", {})
-        h = bheight(tags) or 9.0
-        if tags.get("building") in ("garage", "shed", "roof"):
-            h = min(h, 4)
-        ys = [dem.at(p["lon"], p["lat"]) for p in g[:len(g) - 1 if g[0] == g[-1] else len(g)]]
-        y = min(ys) if ys else 0
+        h = bheight(tags)
+        if h is None:
+            if tags.get("building") in ("garage", "shed", "roof"):
+                h = 3.6
+            else:
+                cx = sum(p[0] for p in pts) / len(pts)
+                cz = sum(p[1] for p in pts) / len(pts)
+                in_town = 3000 <= cx <= 6800 and -5200 <= cz <= -1000
+                floors = rng2.choice([2, 2, 3, 3, 4, 4, 5, 6]) if in_town else rng2.choice([1, 1, 2, 2, 3])
+                h = 4.2 + (floors - 1) * 3.1
+        ys = [dem.at(pg["lon"], pg["lat"]) for pg in g]
+        y = min(ys)
         buildings.append({
             "p": [[round(x, 1), round(z, 1)] for x, z in pts],
             "h": round(h, 1),
@@ -117,8 +127,6 @@ def main():
         roads.append({"c": cls, "w": w, "t": tier, "n": e.get("tags", {}).get("name"), "p": pts})
 
     # ---- 程序化补楼: 沿路网两侧生成低模建筑, 填补 OSM 覆盖缺口 ----
-    import random
-    rng = random.Random(42)
     real_cells = set()
     DEDUP = 18
     for b in buildings:
@@ -174,7 +182,8 @@ def main():
                     lat = LAT0 - cz / (3600 * M_PER_SEC_LAT)
                     by = dem.at(lon, lat)
                     dist_c = math.hypot(cx - CORE[0], cz - CORE[1]) / 2000
-                    bh = rng.uniform(6, 10) if dist_c > 0.8 else rng.uniform(8, 28)
+                    floors = rng.choice([2, 3, 3, 4, 4, 5, 6, 7]) if dist_c < 0.8 else rng.choice([1, 2, 2, 3, 3, 4])
+                    bh = 4.2 + (floors - 1) * 3.1
                     buildings.append({
                         "p": corners, "h": round(bh, 1), "y": round(by, 1), "c": "synth",
                     })
@@ -198,6 +207,48 @@ def main():
         wy = ys[max(0, len(ys) // 10)]
         waters.append({"p": [[round(x, 1), round(z, 1)] for x, z in pts], "y": round(wy, 1)})
 
+    # ---- 商铺标记: 临主干道/步行街的楼底层开商铺 ----
+    MAIN = {"primary", "secondary", "tertiary", "living_street", "pedestrian", "unclassified"}
+    road_pts = {}
+    for rd in roads:
+        if rd["c"] not in MAIN:
+            continue
+        for p in rd["p"]:
+            road_pts[(int(p[0]) // 40, int(p[2]) // 40)] = True
+    for b in buildings:
+        cx = sum(p[0] for p in b["p"]) / len(b["p"])
+        cz = sum(p[1] for p in b["p"]) / len(b["p"])
+        gx, gz = int(cx) // 40, int(cz) // 40
+        near = any(((gx + dx, gz + dz) in road_pts)
+                   for dx in (-1, 0, 1) for dz in (-1, 0, 1))
+        if near:
+            b["shop"] = 1
+
+    # ---- 路名网格 (步行时显示当前所在街道) ----
+    PRIORITY = {"primary": 0, "secondary": 1, "tertiary": 2, "unclassified": 3,
+                "residential": 4, "pedestrian": 1, "living_street": 3}
+    grid = {}
+    for rd in roads:
+        nm = rd["n"]
+        if not nm or rd["c"] not in PRIORITY:
+            continue
+        pr = PRIORITY[rd["c"]]
+        for p in rd["p"]:
+            gx, gz = int(p[0]) // 40, int(p[2]) // 40
+            for dx in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    k = (gx + dx, gz + dz)
+                    cur = grid.get(k)
+                    if cur is None or pr < cur[0]:
+                        grid[k] = (pr, nm, p[1], rd["c"])
+    street = {f"{k[0]},{k[1]}": [v[1], round(v[2], 2), v[3]] for k, v in grid.items()}
+
+    # ---- 西街/县前街步行带导出 ----
+    ped = []
+    for rd in roads:
+        if rd["n"] in ("西街", "县前街"):
+            ped.append(rd["p"])
+
     peaks = []
     for e in src["peaks"]:
         t = e.get("tags", {})
@@ -205,7 +256,8 @@ def main():
         x, z = to_local(e["lon"], e["lat"])
         peaks.append({"x": round(x, 1), "z": round(z, 1), "name": name})
 
-    out = {"buildings": buildings, "roads": roads, "waters": waters, "peaks": peaks}
+    out = {"buildings": buildings, "roads": roads, "waters": waters, "peaks": peaks,
+           "street": street, "ped": ped}
     dst = os.path.join(ROOT, "web", "world", "osm.json")
     json.dump(out, open(dst, "w"), ensure_ascii=False)
     print(f"buildings={len(buildings)} roads={len(roads)} waters={len(waters)} peaks={len(peaks)} -> {dst} ({os.path.getsize(dst)/1e6:.2f}MB)")
