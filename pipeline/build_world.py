@@ -136,6 +136,13 @@ def main():
             for cz in range(int(min(zs) // DEDUP), int(max(zs) // DEDUP) + 1):
                 real_cells.add((cx, cz))
     CORE = (3900, -3700)  # 城区密度中心
+    # 步行街线段(补楼不能压上去)
+    ped_segments = []
+    for _rd in roads:
+        if _rd["n"] in ("西街", "县前街") or _rd["c"] == "pedestrian":
+            for _k in range(1, len(_rd["p"])):
+                ped_segments.append((_rd["p"][_k - 1][0], _rd["p"][_k - 1][2],
+                                     _rd["p"][_k][0], _rd["p"][_k][2]))
     TOWN_X = (3200, 6800)   # 县城核心区范围(米)
     TOWN_Z = (-5200, -1200)
     INFILL_CLASSES = {"primary": 1, "secondary": 1, "tertiary": 1, "unclassified": 1,
@@ -178,6 +185,17 @@ def main():
                         ax = cx + dx * (bw / 2) * sx + nx * (depth / 2) * sz
                         az = cz + dz * (bw / 2) * sx + nz * (depth / 2) * sz
                         corners.append((round(ax, 1), round(az, 1)))
+                    # 剔除压在步行街上的补楼(否则街道被墙堵死, 玩家卡住)
+                    if ped_segments:
+                        bx0 = min(p[0] for p in corners); bx1 = max(p[0] for p in corners)
+                        bz0 = min(p[1] for p in corners); bz1 = max(p[1] for p in corners)
+                        hits = False
+                        for (x0, z0, x1, z1) in ped_segments:
+                            if max(bx0, min(x0, x1)) <= min(bx1, max(x0, x1)) and \
+                               max(bz0, min(z0, z1)) <= min(bz1, max(z0, z1)):
+                                hits = True; break
+                        if hits:
+                            continue
                     lon = LON0 + cx / (3600 * M_PER_SEC_LON)
                     lat = LAT0 - cz / (3600 * M_PER_SEC_LAT)
                     by = dem.at(lon, lat)

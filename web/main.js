@@ -114,13 +114,39 @@ function shopTextures(i) {
   n.fillStyle = 'rgba(60,40,20,0.5)'; // 人影/货架剪影
   n.fillRect(W * 0.18, signH + 26, 16, H - signH - 44);
   n.fillRect(W * 0.68, signH + 30, 20, H - signH - 50);
-  const mk = (cv, emissive = false) => {
+  const mk = (cv) => {
     const t = new THREE.CanvasTexture(cv);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
     t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
     return t;
   };
   return { day: mk(day), night: mk(night) };
+}
+
+function cobbleTexture() {
+  const W = 512, H = 512;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#6b6860'; c.fillRect(0, 0, W, H);
+  const tw = 58, th = 30;
+  for (let r = 0; r < H / th + 1; r++) {
+    const off = r % 2 ? tw / 2 : 0;
+    for (let x = -tw; x < W + tw; x += tw) {
+      const px = x + off, py = r * th;
+      const v = hash(r * 31 + x * 7);
+      const g = Math.floor(88 + v * 34);
+      c.fillStyle = `rgb(${g},${g - 2},${g - 7})`;
+      c.fillRect(px + 1.5, py + 1.5, tw - 3, th - 3);
+      c.strokeStyle = 'rgba(30,28,25,0.5)'; c.lineWidth = 1;
+      c.strokeRect(px + 1.5, py + 1.5, tw - 3, th - 3);
+    }
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
 }
 
 function asphaltTexture() {
@@ -211,23 +237,24 @@ function buildCity(osm) {
         // 从街面看 u 向右时文字才不镜像: d·r<0 则翻转 u
         const mir = (dx * nz - dz * nx) / len < 0;
         const ua = mir ? u1 : u0, ub = mir ? u0 : u1;
-        // 立面(地上部分)
-        const fy = shop ? SHOPH : 0;
+        // 立面(地上部分) —— 底部必须锚定在建筑基底高程 b.y, 不是绝对 0!
+        const fy = b.y + (shop ? SHOPH : 0);
         const bag = fac[style];
         const put = (x, y, z, u, v) => {
           bag.pos.push(x, y, z); bag.uv.push(u, v); bag.nor.push(nx, 0, nz);
         };
-        put(ax, fy, az, ua, fy / FLOORH);
-        put(bx2, top, bz2, ub, top / FLOORH);
-        put(bx2, fy, bz2, ub, fy / FLOORH);
-        put(ax, fy, az, ua, fy / FLOORH);
-        put(ax, top, az, ua, top / FLOORH);
-        put(bx2, top, bz2, ub, top / FLOORH);
+        const vB = (fy - b.y) / FLOORH, vT = (top - b.y) / FLOORH;
+        put(ax, fy, az, ua, vB);
+        put(bx2, top, bz2, ub, vT);
+        put(bx2, fy, bz2, ub, vB);
+        put(ax, fy, az, ua, vB);
+        put(ax, top, az, ua, vT);
+        put(bx2, top, bz2, ub, vT);
         // 商铺带
         if (shop) {
           const s = shp[shopIdx];
-          const su0 = dist / 6 + bi % 3, su1 = (dist + len) / 6 + bi % 3;
-          const suA = mir ? su1 : su0, suB = mir ? su0 : su1;
+          // 每面招牌独立 0..1 UV, 不按世界长度重复 —— 杜绝摩尔纹竖条
+          const suA = mir ? 1 : 0, suB = mir ? 0 : 1;
           const putS = (x, yy, z, u, v) => { s.pos.push(x, yy, z); s.uv.push(u, v); s.nor.push(nx, 0, nz); };
           putS(ax, y0, az, suA, 0);
           putS(bx2, y0 + SHOPH, bz2, suB, 1);
@@ -260,19 +287,77 @@ function buildCity(osm) {
       const [ax, az] = poly[i], [bx2, bz2] = poly[(i + 1) % n];
       area += ax * bz2 - bx2 * az;
     }
-    // 屋顶扇形: 检测绕序保证法线朝上
+    // ---- 屋顶造型: 平顶女儿墙 / 双坡瓦顶 / 顶棚退台 ----
+    const rh = hash(bi * 53 + 7);
+    const isSmall = area < 160 && b.h < 12;
+    const gable = isSmall && rh < 0.55;      // 小楼双坡顶
+    const parapet = !gable && rh < 0.75;     // 平顶加女儿墙
     const e1x = poly[1][0] - poly[0][0], e1z = poly[1][1] - poly[0][1];
     const nyUp = e1z * (mx - poly[0][0]) - e1x * (mz - poly[0][1]);
     const rev = nyUp < 0;
-    for (let i = 0; i < n; i++) {
-      const [ax, az] = poly[i], [bx2, bz2] = poly[(i + 1) % n];
-      if (!rev) roof.pos.push(ax, top, az, bx2, top, bz2, mx, top, mz);
-      else roof.pos.push(mx, top, mz, bx2, top, bz2, ax, top, az);
-      roof.uv.push(ax / 8, az / 8, bx2 / 8, bz2 / 8, mx / 8, mz / 8);
+    const tri = (p1, p2, p3, u1, u2, u3) => {
+      if (!rev) roof.pos.push(...p1, ...p2, ...p3);
+      else roof.pos.push(...p3, ...p2, ...p1);
+      roof.uv.push(...u1, ...u2, ...u3);
       roof.nor.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+    };
+    if (!gable) {
+      // 平屋顶扇形
+      for (let i = 0; i < n; i++) {
+        const [ax, az] = poly[i], [bx2, bz2] = poly[(i + 1) % n];
+        tri([ax, top, az], [bx2, top, bz2], [mx, top, mz],
+            [ax / 8, az / 8], [bx2 / 8, bz2 / 8], [mx / 8, mz / 8]);
+      }
+      // 女儿墙: 沿每条边立 0.7m 矮墙(外侧)
+      if (parapet && area > 40) {
+        const ph = 0.7;
+        for (let i = 0; i < n; i++) {
+          const [ax, az] = poly[i], [bx2, bz2] = poly[(i + 1) % n];
+          const ex = bx2 - ax, ez = bz2 - az, el = Math.hypot(ex, ez) || 1;
+          const px = ez / el, pz = -ex / el; // 外法线(近似, 与立面一致)
+          const ox = (ax + bx2) / 2 - mx, oz = (az + bz2) / 2 - mz;
+          const s = px * ox + pz * oz < 0 ? -1 : 1;
+          const wx = ax + px * 0.12 * s, wz = az + pz * 0.12 * s;
+          const wx2 = bx2 + px * 0.12 * s, wz2 = bz2 + pz * 0.12 * s;
+          // 墙外侧两面(法线水平)
+          roof.pos.push(wx, top, wz, wx2, top, wz2, wx2, top + ph, wz2,
+                        wx, top, wz, wx2, top + ph, wz2, wx, top + ph, wz);
+          const wallN = [px * s, 0, pz * s];
+          for (let k = 0; k < 6; k++) roof.nor.push(...wallN);
+          for (let k = 0; k < 6; k++) roof.uv.push(k % 2, k > 2 ? 1 : 0);
+        }
+      }
+    } else {
+      // 双坡瓦顶: 沿建筑包围盒长轴起脊
+      let bx0 = 1e9, bx1 = -1e9, bz0 = 1e9, bz1 = -1e9;
+      for (const [x, z] of poly) { bx0 = Math.min(bx0, x); bx1 = Math.max(bx1, x); bz0 = Math.min(bz0, z); bz1 = Math.max(bz1, z); }
+      const alongX = (bx1 - bx0) >= (bz1 - bz0);
+      const ridge = 1.6 + hash(bi * 59) * 1.2;
+      if (alongX) {
+        const rz = (bz0 + bz1) / 2;
+        // 两个斜面
+        roof.pos.push(bx0, top, bz0, bx1, top, bz0, bx1, top + ridge, rz,
+                      bx0, top, bz0, bx1, top + ridge, rz, bx0, top + ridge, rz);
+        roof.pos.push(bx0, top + ridge, rz, bx1, top + ridge, rz, bx1, top, bz1,
+                      bx0, top + ridge, rz, bx1, top, bz1, bx0, top, bz1);
+        // 两端山墙三角
+        roof.pos.push(bx0, top, bz0, bx0, top + ridge, rz, bx0, top, bz1);
+        roof.pos.push(bx1, top, bz0, bx1, top, bz1, bx1, top + ridge, rz);
+      } else {
+        const rx = (bx0 + bx1) / 2;
+        roof.pos.push(bx0, top, bz0, rx, top + ridge, bz0, rx, top + ridge, bz1,
+                      bx0, top, bz0, rx, top + ridge, bz1, bx0, top, bz1);
+        roof.pos.push(rx, top + ridge, bz0, bx1, top, bz0, bx1, top, bz1,
+                      rx, top + ridge, bz0, bx1, top, bz1, rx, top + ridge, bz1);
+        roof.pos.push(bx0, top, bz0, bx0, top, bz1, rx, top + ridge, bz1);
+        roof.pos.push(bx1, top, bz0, rx, top + ridge, bz0, bx1, top, bz1);
+      }
+      const vn = roof.pos.length / 3 - (alongX ? 14 : 14);
+      for (let k = vn; k < roof.pos.length / 3; k++) roof.nor.push(0, 0.35, 0.94);
+      for (let k = roof.uv.length / 2; k < roof.pos.length / 3; k++) roof.uv.push(0.5, 0.5);
     }
-    // 屋顶物件
-    if (area > 55) {
+    // 屋顶物件(仅平顶)
+    if (!gable && area > 55) {
       if (hash(bi * 17) > 0.45) {
         const ang = hash(bi * 23) * 6.28, rad = Math.min(Math.sqrt(area), 12) * 0.28 * hash(bi * 29);
         tanks.push([mx + Math.cos(ang) * rad, top + 0.55, mz + Math.sin(ang) * rad]);
@@ -284,11 +369,12 @@ function buildCity(osm) {
     }
   }
 
-  const mkMesh = (bag, mat) => {
+  const mkMesh = (bag, mat, autoNormals = false) => {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(bag.pos, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(bag.uv, 2));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(bag.nor, 3));
+    if (autoNormals) g.computeVertexNormals();
+    else g.setAttribute('normal', new THREE.Float32BufferAttribute(bag.nor, 3));
     return new THREE.Mesh(g, mat);
   };
   const facMats = [], shpMats = [];
@@ -312,7 +398,7 @@ function buildCity(osm) {
     shpMats.push(m);
     if (shp[i].pos.length) shpMeshes.push(mkMesh(shp[i], m));
   }
-  const roofMesh = mkMesh(roof, new THREE.MeshStandardMaterial({ map: roofTexture(), roughness: 1 }));
+  const roofMesh = mkMesh(roof, new THREE.MeshStandardMaterial({ map: roofTexture(), roughness: 1, side: THREE.DoubleSide }), true);
 
   // Instanced 小件
   const mkInst = (geo, mat, list, fn) => {
@@ -343,7 +429,7 @@ function buildCity(osm) {
 
 // ================= 路网 =================
 const PAVED = { motorway: [0.9, 14], trunk: [0.9, 12], primary: [0.8, 10], secondary: [0.8, 8], tertiary: [0.7, 7], unclassified: [0.7, 5.5], residential: [0.7, 5], living_street: [0.7, 4.5] };
-const MINORC = { pedestrian: [0x6f675c, 0.62], service: [0x6f6f78, 0.6], track: [0x8a7d62, 0.6], path: [0x9a8d72, 0.5], footway: [0x9a8d72, 0.5], steps: [0x9a8d72, 0.5], cycleway: [0x9a8d72, 0.5] };
+const MINORC = { pedestrian: [0x7a766c, 0.62], service: [0x6f6f78, 0.6], track: [0x8a7d62, 0.6], path: [0x9a8d72, 0.5], footway: [0x9a8d72, 0.5], steps: [0x9a8d72, 0.5], cycleway: [0x9a8d72, 0.5] };
 
 function edgeVert(bag, x, y, z, u, v) {
   bag.pos.push(x, y, z); bag.uv.push(u, v);
@@ -358,6 +444,7 @@ function buildRoads(osm, sampleY) {
   const stripGeo = { pos: [], uv: [], idx: [] };
   const stripWalk = { pos: [], uv: [], idx: [] };
   const minorGeo = { pos: [], uv: [], idx: [] };
+  const pedGeo = { pos: [], uv: [], idx: [] };       // 步行街石板
 
   const addStrip = (bag, pts, w, lift, side) => {
     const n = pts.length;
@@ -396,7 +483,8 @@ function buildRoads(osm, sampleY) {
     const pc = PAVED[rd.c], mc = MINORC[rd.c];
     if (pc) {
       addStrip(stripGeo, rd.p, rd.w, pc[0], 0);
-      if (rd.w >= 7) {
+      if (rd.w >= 7 || rd.c === 'pedestrian') {
+        if (rd.w >= 7) {
         addStrip(stripWalk, rd.p, rd.w, pc[0] + 0.12, 1);
         addStrip(stripWalk, rd.p, rd.w, pc[0] + 0.12, -1);
         // 路灯 + 行道树
@@ -421,9 +509,30 @@ function buildRoads(osm, sampleY) {
           }
           acc += seg;
         }
+        }
       }
     } else if (mc) {
-      addStrip(minorGeo, rd.p, rd.w, mc[1], 0);
+      if (rd.c === 'pedestrian') {
+        const base = pedGeo.pos.length / 3, n = rd.p.length;
+        let acc = 0;
+        for (let i = 0; i < n; i++) {
+          const [x, y, z] = rd.p[i];
+          if (i > 0) acc += Math.hypot(x - rd.p[i - 1][0], z - rd.p[i - 1][2]);
+          let dx = 0, dz = 0;
+          if (i > 0) { dx += x - rd.p[i - 1][0]; dz += z - rd.p[i - 1][2]; }
+          if (i < n - 1) { dx += rd.p[i + 1][0] - x; dz += rd.p[i + 1][2] - z; }
+          const len = Math.hypot(dx, dz) || 1, nx = -dz / len, nz = dx / len;
+          const gy = sampleY(x, z) + mc[1], hw = rd.w / 2;
+          pedGeo.pos.push(x + nx * hw, gy, z + nz * hw, x - nx * hw, gy, z - nz * hw);
+          pedGeo.uv.push(acc / 8, 0, acc / 8, 1);
+        }
+        for (let i = 0; i < n - 1; i++) {
+          const a = base + i * 2;
+          pedGeo.idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        }
+      } else {
+        addStrip(minorGeo, rd.p, rd.w, mc[1], 0);
+      }
     }
   }
 
@@ -435,9 +544,10 @@ function buildRoads(osm, sampleY) {
     g.computeVertexNormals();
     return new THREE.Mesh(g, mat);
   };
-  const pavedMesh = mkStrip(stripGeo, new THREE.MeshStandardMaterial({ map: asphaltTexture(), roughness: 0.95 }));
-  const walkMesh = mkStrip(stripWalk, new THREE.MeshStandardMaterial({ color: 0x9b9b95, roughness: 1 }));
-  const minorMesh = mkStrip(minorGeo, new THREE.MeshStandardMaterial({ color: 0x8a8378, roughness: 1 }));
+  const pavedMesh = mkStrip(stripGeo, new THREE.MeshStandardMaterial({ map: asphaltTexture(), roughness: 0.95, side: THREE.DoubleSide }));
+  const walkMesh = mkStrip(stripWalk, new THREE.MeshStandardMaterial({ color: 0x9b9b95, roughness: 1, side: THREE.DoubleSide }));
+  const minorMesh = mkStrip(minorGeo, new THREE.MeshStandardMaterial({ color: 0x8a8378, roughness: 1, side: THREE.DoubleSide }));
+  const pedMesh = mkStrip(pedGeo, new THREE.MeshStandardMaterial({ map: cobbleTexture(), roughness: 0.95, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
 
   // 树
   const trunkG = new THREE.CylinderGeometry(0.16, 0.24, 4.2, 5);
@@ -465,7 +575,7 @@ function buildRoads(osm, sampleY) {
     mtx.makeTranslation(x, y + 6.55, z); lampHead.setMatrixAt(i, mtx);
     mtx.makeTranslation(x, y + 1.05, z); lampPool.setMatrixAt(i, mtx);
   });
-  return { pavedMesh, walkMesh, minorMesh, treeMeshes: [im1, im2], lampMeshes: [lampPole, lampHead, lampPool] };
+  return { pavedMesh, walkMesh, minorMesh, pedMesh, treeMeshes: [im1, im2], lampMeshes: [lampPole, lampHead, lampPool] };
 }
 
 // ================= 西街氛围: 红灯笼串 + 行人 =================
@@ -480,7 +590,7 @@ function buildXiJie(osm, sampleY) {
       while (a < acc + seg) {
         const t = (a - acc) / seg;
         const px = x0 + (x1 - x0) * t, pz = z0 + (z1 - z0) * t;
-        const gy = Math.max(y0 + (y1 - y0) * t, sampleY(px, pz));
+        const gy = sampleY(px, pz);
         for (const side of [-1.2, 1.2]) {
           const dx = (x1 - x0) / (seg || 1), dz = (z1 - z0) / (seg || 1);
           lanterns.push([px - dz * side, gy + 4.6, pz + dx * side]);
@@ -542,6 +652,97 @@ function buildXiJie(osm, sampleY) {
   return { lanternMesh: im, lanternPool: poolMesh, npcs, walkers, pointAt, lanternMat: im.material };
 }
 
+// ================= 街道家具: 电线杆 / 电线 / 电动车 =================
+function buildStreetProps(osm, sampleY) {
+  const poles = [];
+  for (const line of osm.ped) {
+    for (let i = 1; i < line.length; i++) {
+      const [x0, y0, z0] = line[i - 1], [x1, y1, z1] = line[i];
+      const seg = Math.hypot(x1 - x0, z1 - z0);
+      if (seg < 1) continue;
+      const nx = -(z1 - z0) / seg, nz = (x1 - x0) / seg;
+      for (let a = 0; a < seg; a += 13) {
+        const t = a / seg;
+        const px = x0 + (x1 - x0) * t, pz = z0 + (z1 - z0) * t;
+        const side = (Math.round(a / 13) % 2) ? 1 : -1;
+        poles.push([px + nx * 3.0 * side, sampleY(px, pz), pz + nz * 3.0 * side]);
+      }
+    }
+  }
+  // 电线: 相邻杆之间 2 条下垂线
+  const wirePts = [];
+  for (let i = 0; i < poles.length - 1; i++) {
+    const [ax, ay, az] = poles[i], [bx, by, bz] = poles[i + 1];
+    const d = Math.hypot(bx - ax, bz - az);
+    if (d > 17 || d < 0.5) continue;
+    for (const off of [-0.28, 0.28]) {
+      const segs = 5;
+      const sag = (tt) => Math.sin(tt * Math.PI) * 0.75;
+      for (let ss = 0; ss < segs; ss++) {
+        const t0 = ss / segs, t1 = (ss + 1) / segs;
+        wirePts.push(
+          ax + (bx - ax) * t0 + off, ay + 7.0 - sag(t0), az + (bz - az) * t0,
+          ax + (bx - ax) * t1 + off, ay + 7.0 - sag(t1), az + (bz - az) * t1,
+        );
+      }
+    }
+  }
+  const poleMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.09, 0.13, 7.0, 6),
+    new THREE.MeshStandardMaterial({ color: 0x554b3e, roughness: 1 }), poles.length);
+  const crossArm = new THREE.InstancedMesh(new THREE.BoxGeometry(1.2, 0.12, 0.12),
+    new THREE.MeshStandardMaterial({ color: 0x554b3e, roughness: 1 }), poles.length);
+  const pm = new THREE.Matrix4();
+  poles.forEach(([x, y, z], i) => {
+    pm.makeTranslation(x, y + 3.5, z); poleMesh.setMatrixAt(i, pm);
+    pm.makeTranslation(x, y + 6.85, z); crossArm.setMatrixAt(i, pm);
+  });
+  const wireGeo = new THREE.BufferGeometry();
+  wireGeo.setAttribute('position', new THREE.Float32BufferAttribute(wirePts, 3));
+  const wireMesh = new THREE.LineSegments(wireGeo,
+    new THREE.LineBasicMaterial({ color: 0x1a1a1e, transparent: true, opacity: 0.8 }));
+
+  // 电动车
+  const bikes = [];
+  for (const line of osm.ped) {
+    for (let i = 1; i < line.length; i++) {
+      const [x0, y0, z0] = line[i - 1], [x1, y1, z1] = line[i];
+      const seg = Math.hypot(x1 - x0, z1 - z0);
+      if (seg < 6) continue;
+      const dx = (x1 - x0) / seg, dz = (z1 - z0) / seg;
+      const nx = -dz, nz = dx;
+      for (let a = 2; a < seg - 2; a += 9) {
+        for (const side of [-1, 1]) {
+          if (hash(a * 3.1 + i * 7.7 + side) > 0.55) {
+            const px = x0 + dx * a + nx * 2.3 * side;
+            const pz = z0 + dz * a + nz * 2.3 * side;
+            bikes.push([px, sampleY(px, pz), pz, Math.atan2(dx, dz)]);
+          }
+        }
+      }
+    }
+  }
+  const bikeBody = new THREE.InstancedMesh(new THREE.BoxGeometry(0.52, 0.38, 1.5),
+    new THREE.MeshStandardMaterial({ color: 0x444a52, roughness: 0.65 }), bikes.length);
+  const wheelGeo = new THREE.TorusGeometry(0.27, 0.06, 5, 10);
+  wheelGeo.rotateY(Math.PI / 2);
+  const bikeWheels = new THREE.InstancedMesh(wheelGeo,
+    new THREE.MeshStandardMaterial({ color: 0x151518, roughness: 1 }), bikes.length * 2);
+  const bm = new THREE.Matrix4(), bq = new THREE.Quaternion(), u = new THREE.Vector3(0, 1, 0), c = new THREE.Color();
+  bikes.forEach(([x, y, z, az], i) => {
+    bq.setFromAxisAngle(u, az);
+    bm.compose(new THREE.Vector3(x, y + 0.58, z), bq, new THREE.Vector3(1, 1, 1));
+    bikeBody.setMatrixAt(i, bm);
+    c.setHSL(hash(i * 2.7), 0.45, 0.42); bikeBody.setColorAt(i, c);
+    const fx = Math.sin(az), fz = Math.cos(az);
+    bm.compose(new THREE.Vector3(x + fx * 0.55, y + 0.29, z + fz * 0.55), bq, new THREE.Vector3(1, 1, 1));
+    bikeWheels.setMatrixAt(i * 2, bm);
+    bm.compose(new THREE.Vector3(x - fx * 0.55, y + 0.29, z - fz * 0.55), bq, new THREE.Vector3(1, 1, 1));
+    bikeWheels.setMatrixAt(i * 2 + 1, bm);
+  });
+  if (bikeBody.instanceColor) bikeBody.instanceColor.needsUpdate = true;
+  return { poleMesh, crossArm, wireMesh, bikeBody, bikeWheels };
+}
+
 // ================= 天空 =================
 function makeSky() {
   const geo = new THREE.SphereGeometry(15000, 24, 16);
@@ -593,7 +794,7 @@ async function main() {
   const [t, osm] = await Promise.all([loadJSON('world/terrain.json'), loadJSON('world/osm.json')]);
   const sampleY = makeHeightSampler(t);
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setSize(innerWidth, innerHeight);
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -611,7 +812,10 @@ async function main() {
     for (let r = 0; r < rows; r++) {
       for (let ci = 0; ci < cols; ci++) {
         const i = r * cols + ci;
-        pos[i * 3] = ci * dx; pos[i * 3 + 1] = h[i]; pos[i * 3 + 2] = -size_m.z + r * dz;
+        const wx = ci * dx, wz = -size_m.z + r * dz;
+        // 城区范围内地形下压 4m, 保证路面/建筑基底浮在地形之上, 杜绝地形穿透
+        const inTown = wx > 2800 && wx < 7200 && wz > -5600 && wz < -900;
+        pos[i * 3] = wx; pos[i * 3 + 1] = h[i] - (inTown ? 4 : 0); pos[i * 3 + 2] = wz;
         const hR = h[r * cols + Math.min(ci + 1, cols - 1)], hD = h[Math.min(r + 1, rows - 1) * cols + ci];
         const slope = Math.max(Math.abs(hR - h[i]), Math.abs(hD - h[i])) / Math.min(dx, dz);
         const v = ((Math.sin(ci * 12.9898 + r * 78.233) * 43758.5453) % 1 + 1) % 1 * 0.1 - 0.05;
@@ -665,11 +869,14 @@ async function main() {
   for (const m of city.shpMeshes) scene.add(m);
   scene.add(city.roofMesh, city.acMesh, city.balcMesh, city.tankMesh, city.solarMesh);
   const roads = buildRoads(osm, sampleY);
-  scene.add(roads.pavedMesh, roads.walkMesh, roads.minorMesh);
+  scene.add(roads.pavedMesh, roads.walkMesh, roads.minorMesh, roads.pedMesh);
+  // (调试钩子已移除)
   for (const m of roads.treeMeshes) scene.add(m);
   for (const m of roads.lampMeshes) scene.add(m);
   const xijie = buildXiJie(osm, sampleY);
+  const props = buildStreetProps(osm, sampleY);
   scene.add(xijie.lanternMesh, xijie.lanternPool, xijie.npcs);
+  scene.add(props.poleMesh, props.crossArm, props.wireMesh, props.bikeBody, props.bikeWheels);
 
   // 郊野树(原有逻辑保留, 简化)
   {
@@ -679,17 +886,20 @@ async function main() {
       for (const [x, z] of b.p) occupied.add(`${Math.round(x / 60)},${Math.round(z / 60)}`);
     }
     const spots = [];
-    for (let r = 2; r < rows - 2; r += 4) {
-      for (let ci = 2; ci < cols - 2; ci += 4) {
-        const x = ci * dx, z = -size_m.z + r * dz, y = t.h[r * cols + ci];
+    for (let r = 2; r < rows - 2; r += 2) {
+      for (let ci = 2; ci < cols - 2; ci += 2) {
+        const x = ci * dx, z = -size_m.z + r * dz;
+        let y = t.h[r * cols + ci];
+        const inTownBox = x > 2800 && x < 7200 && z > -5600 && z < -900;
+        if (inTownBox) y -= 4; // 与地形下压一致
         if (y > 320) continue;
-        const hR = t.h[r * cols + ci + 2], hD = t.h[(r + 2) * cols + ci];
-        const slope = Math.max(Math.abs(hR - y), Math.abs(hD - y)) / (2 * Math.min(dx, dz));
-        if (slope > 0.5) continue;
+        const hR = t.h[r * cols + Math.min(ci + 2, cols - 1)], hD = t.h[Math.min(r + 2, rows - 1) * cols + ci];
+        const slope = Math.max(Math.abs(hR - t.h[r * cols + ci]), Math.abs(hD - t.h[r * cols + ci])) / (2 * Math.min(dx, dz));
+        if (slope > 0.6) continue;
         const inTown = occupied.has(`${Math.round(x / 60)},${Math.round(z / 60)}`);
         const rnd = hash(ci * 7919 + r * 104729);
-        if (inTown && rnd > 0.05) continue;
-        if (!inTown && rnd > 0.5) continue;
+        if (inTown && rnd > 0.08) continue;
+        if (!inTown && rnd > 0.62) continue;
         spots.push([x, y, z, 0.7 + rnd * 0.9]);
       }
     }
@@ -723,7 +933,7 @@ async function main() {
     if (p) {
       const mid = p[Math.floor(p.length / 2)];
       const spr = makeLabel('西街', true);
-      spr.position.set(mid[0], mid[1] + 10, mid[2]);
+      spr.position.set(mid[0], sampleY(mid[0], mid[2]) + 10, mid[2]);
       scene.add(spr);
     }
   }
@@ -741,18 +951,18 @@ async function main() {
   const MODES = {
     day: {
       hemi: [0.85, 0xd8e8f5, 0x77775c], sun: [1.8, 0xfff2d8, new THREE.Vector3(-3500, 5000, 2600)],
-      sky: [0x4a7ac0, 0xa9c2dc, 0xd8dce0], fog: [0xa8b8c8, 0.00025],
+      sky: [0x4a7ac0, 0xa9c2dc, 0xd8dce0], fog: [0xb8c6d4, 0.0006],
       facade: 0, shop: 0, lamp: 0, pool: 0, lantern: 0, lpool: 0,
     },
     dusk: {
       hemi: [0.6, 0x8a92b8, 0x5c5548], sun: [1.0, 0xff9a5a, new THREE.Vector3(-4200, 900, 2100)],
-      sky: [0x2e3f6e, 0x8a6a82, 0xe8965a], fog: [0x6a5a72, 0.00042],
+      sky: [0x2e3f6e, 0x8a6a82, 0xe8965a], fog: [0x7a6274, 0.0011],
       facade: 0.45, shop: 0.75, lamp: 1.0, pool: 0.30, lantern: 1.2, lpool: 0.06,
     },
     night: {
-      hemi: [0.26, 0x46547a, 0x2e2a26], sun: [0.12, 0x8aa0d0, new THREE.Vector3(-3000, 4000, -2000)],
-      sky: [0x0a1226, 0x18243e, 0x2a2f42], fog: [0x141a2c, 0.00055],
-      facade: 0.9, shop: 0.85, lamp: 2.2, pool: 0.55, lantern: 2.2, lpool: 0.13,
+      hemi: [0.55, 0x5a6a92, 0x3a3830], sun: [0.22, 0x9ab0d8, new THREE.Vector3(-3000, 4000, -2000)],
+      sky: [0x0a1226, 0x18243e, 0x2a2f42], fog: [0x1a2034, 0.0009],
+      facade: 0.95, shop: 0.85, lamp: 2.4, pool: 0.55, lantern: 2.2, lpool: 0.13,
     },
   };
   let modeName = 'dusk';
@@ -857,10 +1067,29 @@ async function main() {
         if (acc + s >= len / 2) { mi = i; break; }
         acc += s;
       }
-      px = (line[mi - 1][0] + line[mi][0]) / 2;
-      pz = (line[mi - 1][2] + line[mi][2]) / 2;
-      const dx = line[mi][0] - line[mi - 1][0], dz = line[mi][2] - line[mi - 1][2];
-      yawW = Math.atan2(-dx, -dz);
+      // 沿 polyline 逐段采样, 找连续 18m 无建筑阻挡的开阔处出生
+      const clearAt = (x, z) => {
+        const [sx, sz] = collide(x, z);
+        return Math.hypot(sx - x, sz - z) < 0.05;
+      };
+      let found = false;
+      for (let k = 1; k < line.length && !found; k++) {
+        const [x0, , z0] = line[k - 1], [x1, , z1] = line[k];
+        const seg = Math.hypot(x1 - x0, z1 - z0);
+        for (let s = 0; s <= seg - 18; s += 3) {
+          const t = s / seg, tx = x0 + (x1 - x0) * t, tz = z0 + (z1 - z0) * t;
+          const ux = (x1 - x0) / seg, uz = (z1 - z0) / seg;
+          let ok = true;
+          for (let q = 0; q <= 18; q += 3) {
+            if (!clearAt(tx + ux * q, tz + uz * q)) { ok = false; break; }
+          }
+          if (ok) { px = tx; pz = tz; yawW = Math.atan2(-ux, -uz); found = true; break; }
+        }
+      }
+      if (!found) {
+        const dx = line[mi][0] - line[mi - 1][0], dz = line[mi][2] - line[mi - 1][2];
+        yawW = Math.atan2(-dx, -dz);
+      }
     }
   }
   const q = new URLSearchParams(location.search).get('cam');
@@ -900,16 +1129,18 @@ async function main() {
   }
 
   // 高度: 地形 vs 街面取 max
+  // 高程统一真源: 路面网格用 sampleY+lift, 玩家地面必须完全一致, 不用 OSM 高程
   const liftFor = (cls) => (PAVED[cls] ? PAVED[cls][0] : (MINORC[cls] ? MINORC[cls][1] : 0.6));
   const groundAt = (x, z) => {
     const g = sampleY(x, z);
     const s = streetAt(x, z, 1);
-    if (s) return Math.max(g, s[1] + liftFor(s[2]) + 0.02);
+    if (s) return g + liftFor(s[2]) + 0.02;
     return g;
   };
 
   const hudStreet = document.getElementById('street');
   let frame = 0;
+  let speedCur = 0, walkPhase = 0;
   const fwd = new THREE.Vector3();
   let flyPitch = -0.15;
   let last = performance.now();
@@ -920,7 +1151,8 @@ async function main() {
 
     if (mode === 'walk') {
       const run = keys.ShiftLeft || keys.ShiftRight ? 2.4 : 1;
-      const sp = 4.6 * run * dt;
+      const target = 4.6 * run;
+      speedCur = lerp(speedCur, target, 1 - Math.exp(-9 * dt));
       let mx = 0, mz = 0;
       const fx = -Math.sin(yawW), fz = -Math.cos(yawW);
       const rx = -fz, rz = fx;
@@ -929,13 +1161,25 @@ async function main() {
       if (keys.KeyA || keys.ArrowLeft) { mx -= rx; mz -= rz; }
       if (keys.KeyD || keys.ArrowRight) { mx += rx; mz += rz; }
       const ml = Math.hypot(mx, mz);
-      if (ml > 0) { px += mx / ml * sp; pz += mz / ml * sp; }
+      const moving = (keys.KeyW || keys.KeyS || keys.KeyA || keys.KeyD ||
+                      keys.ArrowUp || keys.ArrowDown || keys.ArrowLeft || keys.ArrowRight);
+      if (ml > 0) {
+        const step = speedCur * dt;
+        px += mx / ml * step;
+        pz += mz / ml * step;
+        walkPhase += step * 2.4;
+      } else {
+        speedCur = lerp(speedCur, 0, 1 - Math.exp(-12 * dt));
+      }
       [px, pz] = collide(px, pz);
-      const gy = groundAt(px, pz) + 1.62;
+      // 脚步起伏: 垂直 bob + 轻微左右摇
+      const bob = moving ? Math.abs(Math.sin(walkPhase)) * 0.055 * Math.min(1, speedCur / 4) : 0;
+      const sway = moving ? Math.sin(walkPhase) * 0.012 : 0;
+      const gy = groundAt(px, pz) + 1.62 + bob;
       py = lerp(py, gy, 1 - Math.exp(-14 * dt));
-      camera.position.set(px, py, pz);
+      camera.position.set(px + rx * sway, py, pz + rz * sway);
       camera.rotation.order = 'YXZ';
-      camera.rotation.set(pitchW + Math.sin(now * 0.008) * (ml > 0 ? 0.004 : 0), yawW, 0);
+      camera.rotation.set(pitchW + (moving ? Math.sin(walkPhase * 2) * 0.006 : 0), yawW, sway * 0.5);
     } else {
       const speed = (keys.ShiftLeft || keys.ShiftRight ? 800 : 220) * dt;
       fwd.set(-Math.sin(startYaw), 0, -Math.cos(startYaw));
@@ -958,7 +1202,13 @@ async function main() {
       w.t += w.v * dt * (0.9 + hash(i) * 0.6);
       const tt = Math.abs(w.t % 200) - 10;
       const [x, y, z] = xijie.pointAt(w, Math.max(0.5, tt));
-      const mtx = new THREE.Matrix4().makeTranslation(x, groundAt(x, z) - 0.02, z);
+      const [x2, , z2] = xijie.pointAt(w, Math.max(0.5, tt + 0.6 * Math.sign(w.v)));
+      const facing = Math.atan2(-(x2 - x), -(z2 - z));
+      const bob = Math.abs(Math.sin(now * 0.006 + i)) * 0.05;
+      const mtx = new THREE.Matrix4().compose(
+        new THREE.Vector3(x, groundAt(x, z) + bob, z),
+        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), facing),
+        new THREE.Vector3(1, 1, 1));
       xijie.npcs.setMatrixAt(i, mtx);
     }
     xijie.npcs.instanceMatrix.needsUpdate = true;
