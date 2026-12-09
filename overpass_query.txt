@@ -1,0 +1,10 @@
+[out:json][timeout:180];
+(
+way["highway"](24.75,110.45,24.82,110.56);
+way["building"](24.75,110.45,24.82,110.56);
+node["natural"="peak"](24.75,110.45,24.82,110.56);
+way["natural"="peak"](24.75,110.45,24.82,110.56);
+way["natural"="water"](24.75,110.45,24.82,110.56);
+way["waterway"="riverbank"](24.75,110.45,24.82,110.56);
+);
+out geom;

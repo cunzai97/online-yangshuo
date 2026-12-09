@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""merged.json (overpass) -> web/world/osm.json (前端直接消费的米制局部坐标)。
+
+坐标: 原点 = bbox 西南角 (110.45, 24.75), x 向东(米), z 向南(米, 与前端 three.js 一致: z 增大朝南)。
+高程 y 从 SRTM DEM 双线性采样。
+"""
+import array
+import json
+import math
+import os
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LON0, LAT0 = 110.45, 24.75
+TILE = 3601
+M_PER_SEC_LAT = 30.80
+M_PER_SEC_LON = 30.80 * 0.908  # cos(24.8°)
+
+HGT = os.path.join(ROOT, "raw", "N24E110.hgt")
+
+
+class Dem:
+    def __init__(self):
+        with open(HGT, "rb") as f:
+            self.a = array.array("h")
+            self.a.frombytes(f.read(TILE * TILE * 2))
+        if __import__("sys").byteorder == "little":
+            self.a.byteswap()
+
+    def at(self, lon, lat):
+        i = (lon - 110.0) * 3600
+        j = (25.0 - lat) * 3600
+        i0, j0 = int(i), int(j)
+        i0 = max(0, min(TILE - 1, i0))
+        j0 = max(0, min(TILE - 1, j0))
+        i1 = min(TILE - 1, i0 + 1)
+        j1 = min(TILE - 1, j0 + 1)
+        fx, fy = i - i0, j - j0
+        v = (self.a[j0 * TILE + i0] * (1 - fx) * (1 - fy)
+             + self.a[j0 * TILE + i1] * fx * (1 - fy)
+             + self.a[j1 * TILE + i0] * (1 - fx) * fy
+             + self.a[j1 * TILE + i1] * fx * fy)
+        return 0.0 if v < -200 else float(v)
+
+
+def to_local(lon, lat):
+    x = (lon - LON0) * 3600 * M_PER_SEC_LON
+    z = (LAT0 + 1.0 - lat) * 0  # placeholder
+    z = (lat - LAT0) * 3600 * M_PER_SEC_LAT
+    # 前端约定 z 向南为正 => z = -(lat-lat0)*mps
+    return x, -z
+
+
+def main():
+    dem = Dem()
+    src = json.load(open(os.path.join(ROOT, "raw", "merged.json")))
+
+    def bheight(tags):
+        h = tags.get("height")
+        if h:
+            try:
+                return min(float(str(h).replace("m", "")), 300)
+            except ValueError:
+                pass
+        lv = tags.get("building:levels")
+        if lv:
+            try:
+                return min(float(lv) * 3.0 + 1, 300)
+            except ValueError:
+                pass
+        return None
+
+    buildings = []
+    for e in src["buildings"]:
+        g = e.get("geometry", [])
+        if len(g) < 4:
+            continue
+        pts = [to_local(p["lon"], p["lat"]) for p in g]
+        # 简单去重复尾点
+        if pts[0] == pts[-1]:
+            pts = pts[:-1]
+        if len(pts) < 3:
+            continue
+        tags = e.get("tags", {})
+        h = bheight(tags) or 9.0
+        if tags.get("building") in ("garage", "shed", "roof"):
+            h = min(h, 4)
+        ys = [dem.at(p["lon"], p["lat"]) for p in g[:len(g) - 1 if g[0] == g[-1] else len(g)]]
+        y = min(ys) if ys else 0
+        buildings.append({
+            "p": [[round(x, 1), round(z, 1)] for x, z in pts],
+            "h": round(h, 1),
+            "y": round(y, 1),
+            "c": tags.get("building") or "yes",
+        })
+
+    ROADS = {  # class -> 宽度(m), 层级(渲染顺序/颜色)
+        "motorway": (14, 0), "trunk": (12, 0), "primary": (10, 1),
+        "secondary": (8, 1), "tertiary": (7, 2), "unclassified": (5.5, 2),
+        "residential": (5, 3), "living_street": (4.5, 3), "pedestrian": (5, 2),
+        "service": (3.5, 4), "track": (3, 4), "path": (1.8, 5),
+        "footway": (1.8, 5), "steps": (1.8, 5), "cycleway": (2, 5),
+    }
+    roads = []
+    for e in src["highways"]:
+        cls = e.get("tags", {}).get("highway")
+        if cls not in ROADS:
+            continue
+        w, tier = ROADS[cls]
+        g = e.get("geometry", [])
+        if len(g) < 2:
+            continue
+        pts = []
+        for p in g:
+            x, z = to_local(p["lon"], p["lat"])
+            y = dem.at(p["lon"], p["lat"])
+            pts.append((round(x, 1), round(y, 1), round(z, 1)))
+        roads.append({"c": cls, "w": w, "t": tier, "n": e.get("tags", {}).get("name"), "p": pts})
+
+    # ---- 程序化补楼: 沿路网两侧生成低模建筑, 填补 OSM 覆盖缺口 ----
+    import random
+    rng = random.Random(42)
+    real_cells = set()
+    DEDUP = 18
+    for b in buildings:
+        xs = [p[0] for p in b["p"]]
+        zs = [p[1] for p in b["p"]]
+        for cx in range(int(min(xs) // DEDUP), int(max(xs) // DEDUP) + 1):
+            for cz in range(int(min(zs) // DEDUP), int(max(zs) // DEDUP) + 1):
+                real_cells.add((cx, cz))
+    CORE = (3900, -3700)  # 城区密度中心
+    TOWN_X = (3200, 6800)   # 县城核心区范围(米)
+    TOWN_Z = (-5200, -1200)
+    INFILL_CLASSES = {"primary": 1, "secondary": 1, "tertiary": 1, "unclassified": 1,
+                      "residential": 1, "living_street": 1, "pedestrian": 1, "service": 1}
+    synth = 0
+    for rd in roads:
+        if rd["c"] not in INFILL_CLASSES or synth > 9000:
+            continue
+        pts = rd["p"]
+        w = rd["w"]
+        acc = 0.0
+        for i in range(1, len(pts)):
+            x0, y0, z0 = pts[i - 1]
+            x1, y1, z1 = pts[i]
+            seg = math.hypot(x1 - x0, z1 - z0)
+            if seg < 1:
+                continue
+            dx, dz = (x1 - x0) / seg, (z1 - z0) / seg
+            nx, nz = -dz, dx
+            midx, midz = (x0 + x1) / 2, (z0 + z1) / 2
+            dc = math.hypot(midx - CORE[0], midz - CORE[1])
+            step_s = 14.0 if dc < 1500 else 22.0
+            keep = 0.8 if dc < 1500 else 0.5
+            while acc < seg:
+                px, pz = x0 + dx * acc, z0 + dz * acc
+                for side in (1, -1):
+                    depth = rng.uniform(8, 12)
+                    bw = rng.uniform(7, 13)
+                    off = w / 2 + 2 + depth / 2
+                    cx = px + nx * off * side
+                    cz = pz + nz * off * side
+                    if not (TOWN_X[0] <= cx <= TOWN_X[1] and TOWN_Z[0] <= cz <= TOWN_Z[1]):
+                        continue
+                    if (int(cx) // DEDUP, int(cz) // DEDUP) in real_cells:
+                        continue
+                    if rng.random() > keep:
+                        continue
+                    corners = []
+                    for sx, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                        ax = cx + dx * (bw / 2) * sx + nx * (depth / 2) * sz
+                        az = cz + dz * (bw / 2) * sx + nz * (depth / 2) * sz
+                        corners.append((round(ax, 1), round(az, 1)))
+                    lon = LON0 + cx / (3600 * M_PER_SEC_LON)
+                    lat = LAT0 - cz / (3600 * M_PER_SEC_LAT)
+                    by = dem.at(lon, lat)
+                    dist_c = math.hypot(cx - CORE[0], cz - CORE[1]) / 2000
+                    bh = rng.uniform(6, 10) if dist_c > 0.8 else rng.uniform(8, 28)
+                    buildings.append({
+                        "p": corners, "h": round(bh, 1), "y": round(by, 1), "c": "synth",
+                    })
+                    real_cells.add((int(cx) // DEDUP, int(cz) // DEDUP))
+                    synth += 1
+                acc += step_s
+    print("synthetic buildings:", synth)
+
+    waters = []
+    for e in src["water"]:
+        g = e.get("geometry", [])
+        if len(g) < 4:
+            continue
+        pts = [to_local(p["lon"], p["lat"]) for p in g]
+        if pts[0] == pts[-1]:
+            pts = pts[:-1]
+        if len(pts) < 3:
+            continue
+        # 水面高程: 用多边形顶点 DEM 的低位值
+        ys = sorted(dem.at(p["lon"], p["lat"]) for p in g)
+        wy = ys[max(0, len(ys) // 10)]
+        waters.append({"p": [[round(x, 1), round(z, 1)] for x, z in pts], "y": round(wy, 1)})
+
+    peaks = []
+    for e in src["peaks"]:
+        t = e.get("tags", {})
+        name = t.get("name")
+        x, z = to_local(e["lon"], e["lat"])
+        peaks.append({"x": round(x, 1), "z": round(z, 1), "name": name})
+
+    out = {"buildings": buildings, "roads": roads, "waters": waters, "peaks": peaks}
+    dst = os.path.join(ROOT, "web", "world", "osm.json")
+    json.dump(out, open(dst, "w"), ensure_ascii=False)
+    print(f"buildings={len(buildings)} roads={len(roads)} waters={len(waters)} peaks={len(peaks)} -> {dst} ({os.path.getsize(dst)/1e6:.2f}MB)")
+
+
+if __name__ == "__main__":
+    main()
