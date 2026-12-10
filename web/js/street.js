@@ -51,7 +51,7 @@ export function buildStreet(osm, ground, roads, blocked) {
   const pedLines = (osm.ped || []).filter((l) => l && l.length >= 2).map((l) => resample(l, 2));
   const lanterns = [], wireV = [], poleSpots = [], poolSpots = [];
   for (const line of pedLines) {
-    for (let s = 8; s < line.len - 6; s += 16) {
+    for (let s = 8; s < line.len - 6; s += 12) {
       const p = at(line, s);
       // 两侧落点往里收, 直到不撞墙(西街不少真实楼贴着路沿)
       let half = 4.3;

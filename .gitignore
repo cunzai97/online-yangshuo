@@ -1,4 +1,5 @@
 raw/
 captures/
 node_modules/
+refs/
 *.log

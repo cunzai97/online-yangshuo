@@ -4,6 +4,7 @@ import { makeGround, buildTerrain } from './js/terrain.js';
 import { buildCity } from './js/city.js';
 import { buildRoads } from './js/roads.js';
 import { buildStreet } from './js/street.js';
+import { loadContent } from './js/loader.js';
 
 // 角度差折到 (-π, π], 用于朝向缓动走最短弧
 const wrapA = (a) => { a = (a + Math.PI) % (2 * Math.PI); return (a < 0 ? a + 2 * Math.PI : a) - Math.PI; };
@@ -162,11 +163,72 @@ async function main() {
     })));
   }
 
+  // 手模场景需要净空: 内容放置点半径内的建筑(真实+补楼)剔除, 否则牌坊糊在楼群里
+  let content = [];
+  try { content = await loadJSON('world/content.json'); } catch (e) { /* 空放置表合法 */ }
+  const keep = content.map((e) => [e.at[0], e.at[1], 16]);
+  if (keep.length) {
+    osm.buildings = osm.buildings.filter((b) => !keep.some(([kx, kz, r]) =>
+      b.p.some(([x, z]) => (x - kx) ** 2 + (z - kz) ** 2 < r * r)));
+  }
+
+  // 西街门面楼: OSM 真实建筑沿步行街稀疏, 沿西街步行街中心线按退线补一排铺面块(city.js 渲染成西街立面)
+  {
+    const rnd = (k) => { const s = Math.sin(k * 127.1) * 43758.5453; return s - Math.floor(s); };
+    const dSeg = (x, z, [ax, az, bx, bz]) => {
+      const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+      return Math.hypot(ax + dx * t - x, az + dz * t - z);
+    };
+    const xjRoadSeg = [];
+    for (const rd of osm.roads || []) {
+      if (rd.n !== '西街' || !rd.p || rd.p.length < 2) continue;
+      for (let i = 0; i < rd.p.length - 1; i++) xjRoadSeg.push([rd.p[i][0], rd.p[i][2], rd.p[i + 1][0], rd.p[i + 1][2]]);
+    }
+    let sb = 0;
+    for (const l of osm.ped || []) {
+      if (!l || l.length < 2) continue;
+      let isXj = false;
+      for (let i = 0; i < l.length - 1 && !isXj; i++) {
+        for (const s of xjRoadSeg) if (dSeg(l[i][0], l[i][2], s) < 8) { isXj = true; break; }
+      }
+      if (!isXj) continue;
+      for (let i = 0; i < l.length - 1; i++) {
+        const ax = l[i][0], az = l[i][2], bx = l[i + 1][0], bz = l[i + 1][2];
+        const seg = Math.hypot(bx - ax, bz - az);
+        if (seg < 4) continue;
+        const tx = (bx - ax) / seg, tz = (bz - az) / seg, nx = -tz, nz = tx;
+        for (let d = 5; d < seg - 4; d += 10) {
+          const x = ax + tx * d, z = az + tz * d;
+          if (content.some((e) => (e.at[0] - x) ** 2 + (e.at[1] - z) ** 2 < 324)) continue;
+          let near = false;
+          for (const b of osm.buildings) {
+            let cx = 0, cz = 0;
+            for (const [px, pz] of b.p) { cx += px; cz += pz; }
+            cx /= b.p.length; cz /= b.p.length;
+            if ((cx - x) ** 2 + (cz - z) ** 2 < 81) { near = true; break; }
+          }
+          if (near) continue;
+          for (const sg of [1, -1]) {
+            const o = sg * 6.0, dep = sg * 10;
+            const c1 = [x + nx * o - tx * 4.6, z + nz * o - tz * 4.6];
+            const c2 = [x + nx * o + tx * 4.6, z + nz * o + tz * 4.6];
+            osm.buildings.push({
+              p: [c1, c2, [c2[0] + nx * dep, c2[1] + nz * dep], [c1[0] + nx * dep, c1[1] + nz * dep]],
+              h: 8.5 + rnd(sb++ * 1.7) * 5, shop: 1,
+            });
+
+          }
+        }
+      }
+    }
+  }
+
   const { blocked } = makeCollision(osm.buildings);
   const city = buildCity(osm, ground);
   for (const m of [...city.facMeshes, ...city.shpMeshes, ...city.signMeshes]) scene.add(m);
   scene.add(city.roofMesh, city.tileMesh, city.plainMesh, city.acMesh, city.balcMesh, city.railMesh,
-    city.awnMesh, city.tankMesh, city.solarMesh, city.shedMesh);
+    city.awnMesh, city.tankMesh, city.solarMesh, city.shedMesh, city.eaveMesh);
 
   const roads = buildRoads(osm, ground, blocked);
   for (const m of roads.meshes) scene.add(m);
@@ -174,6 +236,8 @@ async function main() {
 
   const street = buildStreet(osm, ground, roads, blocked);
   for (const m of street.meshes) scene.add(m);
+
+  await loadContent(scene, ground, content);
 
   // 郊野树: 避开建筑、路面与河道
   {
@@ -296,6 +360,7 @@ async function main() {
     roads.headMat.emissiveIntensity = m.lamp;
     roads.glowMat.opacity = m.pool;
     street.lanMat.emissiveIntensity = m.lantern;
+    if (city.eaveMat) city.eaveMat.emissiveIntensity = m.lantern;
     street.poolMat.opacity = m.lpool;
     document.getElementById('modeName').textContent =
       name === 'day' ? '白天' : name === 'dusk' ? '黄昏' : '夜';
@@ -519,7 +584,7 @@ async function main() {
     renderer.setSize(innerWidth, innerHeight);
   });
   window.__stats = {
-    city: osm.buildings.length, roads: roads.stats, street: street.stats,
+    city: osm.buildings.length, roads: roads.stats, street: street.stats, eave: city.eaveMesh.count,
     spawn: [Math.round(px), Math.round(pz), +yawW.toFixed(3)],
   };
   console.log('STATS ' + JSON.stringify(window.__stats));

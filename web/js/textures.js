@@ -15,6 +15,7 @@ const WALLS = [
   { base: '#a9654c', kind: 'brick', frame: '#5b4737', band: '#8f5641', trim: '#c98a6e' },
   { base: '#b8c0b7', kind: 'stone', frame: '#5f666a', band: '#a2aba1', trim: '#d3dad2' },
   { base: '#c8d1d8', kind: 'tile', frame: '#4b5661', band: '#b1bcc5', trim: '#e2e9ee' },
+  { base: '#8e9089', kind: 'brick', frame: '#4a382b', band: '#7b7972', trim: '#a8a49a' },   // 西街青砖
 ];
 
 function wallPattern(c, st, R) {
@@ -214,6 +215,55 @@ const SHOP_BG = ['#c2392b', '#1e6b3a', '#2b4ea0', '#d9a520', '#7a3b8a', '#b3541e
   '#0f5c8c', '#a8321e', '#3d6b2b', '#6b2b5c', '#1f4f6b', '#8a6a1e', '#b03030', '#2f6b4f'];
 const SHOP_W = 6 * 64, SHOP_H = Math.round(SHOPH * 64);
 
+// 西街门面体: 4=红漆木柱+格子门窗, 5=青砖勒脚+木板门+格子窗
+function drawXijieBody(d, n, variant, bodyTop, bodyBot) {
+  const H = bodyBot - bodyTop;
+  if (variant === 4) {
+    d.fillStyle = '#4a2f1d'; d.fillRect(6, bodyTop, SHOP_W - 12, H);
+    n.fillStyle = '#0a0704'; n.fillRect(6, bodyTop, SHOP_W - 12, H);
+    const lat = (x0, x1, y0, y1) => {
+      d.fillStyle = 'rgba(58,40,24,0.9)'; d.fillRect(x0, y0, x1 - x0, y1 - y0);
+      d.strokeStyle = '#8a5a34'; d.lineWidth = 2;
+      for (let x = x0; x <= x1; x += 11) { d.beginPath(); d.moveTo(x, y0); d.lineTo(x, y1); d.stroke(); }
+      for (let y = y0; y <= y1; y += 11) { d.beginPath(); d.moveTo(x0, y); d.lineTo(x1, y); d.stroke(); }
+      d.strokeStyle = '#5f3a20'; d.lineWidth = 3; d.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      n.fillStyle = 'rgba(255,186,105,0.85)'; n.fillRect(x0, y0, x1 - x0, y1 - y0);
+      n.strokeStyle = '#241408'; n.lineWidth = 2;
+      for (let x = x0; x <= x1; x += 11) { n.beginPath(); n.moveTo(x, y0); n.lineTo(x, y1); n.stroke(); }
+      for (let y = y0; y <= y1; y += 11) { n.beginPath(); n.moveTo(x0, y); n.lineTo(x1, y); n.stroke(); }
+    };
+    lat(SHOP_W * 0.10, SHOP_W * 0.44, bodyTop + 10, bodyBot - 6);
+    lat(SHOP_W * 0.56, SHOP_W * 0.90, bodyTop + 10, bodyBot - 6);
+    for (const cx of [SHOP_W * 0.055, SHOP_W * 0.5, SHOP_W * 0.945]) {
+      d.fillStyle = '#8c2f22'; d.fillRect(cx - 9, bodyTop, 18, H);
+      d.fillStyle = 'rgba(0,0,0,0.25)'; d.fillRect(cx + 5, bodyTop, 4, H);
+      d.fillStyle = 'rgba(255,255,255,0.10)'; d.fillRect(cx - 9, bodyTop, 3, H);
+    }
+  } else {
+    d.fillStyle = '#8e9089'; d.fillRect(6, bodyTop, SHOP_W - 12, H);
+    d.strokeStyle = 'rgba(0,0,0,0.18)'; d.lineWidth = 1;
+    for (let y = bodyTop; y < bodyBot; y += 7) { d.beginPath(); d.moveTo(6, y + 0.5); d.lineTo(SHOP_W - 6, y + 0.5); d.stroke(); }
+    n.fillStyle = '#0b0c0b'; n.fillRect(6, bodyTop, SHOP_W - 12, H);
+    const dw = SHOP_W * 0.30;
+    d.fillStyle = '#5f4128'; d.fillRect(SHOP_W / 2 - dw / 2, bodyTop + 6, dw, H - 10);
+    d.strokeStyle = 'rgba(0,0,0,0.35)'; d.lineWidth = 2;
+    for (let x = SHOP_W / 2 - dw / 2 + 8; x < SHOP_W / 2 + dw / 2; x += 9) { d.beginPath(); d.moveTo(x, bodyTop + 6); d.lineTo(x, bodyBot - 4); d.stroke(); }
+    n.fillStyle = 'rgba(255,170,90,0.5)'; n.fillRect(SHOP_W / 2 - dw / 2, bodyTop + 6, dw, H - 10);
+    n.fillStyle = '#1a0f06';
+    for (let x = SHOP_W / 2 - dw / 2 + 8; x < SHOP_W / 2 + dw / 2; x += 9) n.fillRect(x, bodyTop + 6, 2, H - 10);
+    for (const [x0, x1] of [[SHOP_W * 0.10, SHOP_W * 0.36], [SHOP_W * 0.64, SHOP_W * 0.90]]) {
+      d.fillStyle = 'rgba(58,40,24,0.9)'; d.fillRect(x0, bodyTop + 14, x1 - x0, H * 0.5);
+      d.strokeStyle = '#6b4a2f'; d.lineWidth = 2;
+      for (let x = x0; x <= x1; x += 10) { d.beginPath(); d.moveTo(x, bodyTop + 14); d.lineTo(x, bodyTop + 14 + H * 0.5); d.stroke(); }
+      d.beginPath(); d.moveTo(x0, bodyTop + 14 + H * 0.25); d.lineTo(x1, bodyTop + 14 + H * 0.25); d.stroke();
+      n.fillStyle = 'rgba(255,186,105,0.85)'; n.fillRect(x0, bodyTop + 14, x1 - x0, H * 0.5);
+      n.strokeStyle = '#241408'; n.lineWidth = 2;
+      for (let x = x0; x <= x1; x += 10) { n.beginPath(); n.moveTo(x, bodyTop + 14); n.lineTo(x, bodyTop + 14 + H * 0.5); n.stroke(); }
+    }
+  }
+  d.fillStyle = 'rgba(0,0,0,0.22)'; d.fillRect(6, bodyBot - 8, SHOP_W - 12, 8);
+}
+
 export function shopTexture(i) {
   const [day, d] = makeCanvas(SHOP_W, SHOP_H);
   const [night, n] = makeCanvas(SHOP_W, SHOP_H);
@@ -221,7 +271,7 @@ export function shopTexture(i) {
   const bg = SHOP_BG[i % SHOP_BG.length];
   const name = SHOP_NAMES[i % SHOP_NAMES.length].join('');
   const signH = Math.round(1.3 * 64);
-  const variant = i % 4;
+  const variant = i >= 16 ? i - 12 : i % 4;   // 16/17: 西街门面
 
   for (const c of [d, n]) {
     c.fillStyle = '#1d2227'; c.fillRect(0, 0, SHOP_W, SHOP_H);
@@ -252,6 +302,8 @@ export function shopTexture(i) {
       for (let y = bodyTop + 6; y < bodyBot; y += 8) { c.beginPath(); c.moveTo(10, y); c.lineTo(SHOP_W - 10, y); c.stroke(); }
     }
     d.fillStyle = 'rgba(0,0,0,0.25)'; d.fillRect(10, bodyBot - 16, SHOP_W - 20, 16);
+  } else if (variant === 4 || variant === 5) {
+    drawXijieBody(d, n, variant, bodyTop, bodyBot);
   } else {
     // 玻璃门脸
     const g = d.createLinearGradient(0, bodyTop, 0, bodyBot);
@@ -442,6 +494,33 @@ export function cobbleTexture() {
     c.fillRect(R() * N, R() * N, 1 + R() * 2, 1 + R() * 2);
   }
   return canvasTexture(cv, { aniso: 16 });
+}
+
+export function slabTexture() {
+  const N = 640;                       // 8m x 8m; 青石板 1m 长(沿街) x 0.5m 宽
+  const [cv, c] = makeCanvas(N, N);
+  const R = rng(77);
+  c.fillStyle = '#565b60'; c.fillRect(0, 0, N, N);   // 缝底
+  const sw = 40, sh = 80;
+  for (let r = 0; r * sh < N; r++) {
+    const off = r % 2 ? sw / 2 : 0;
+    for (let x = -sw; x < N + sw; x += sw) {
+      const L = 44 + R() * 14;
+      c.fillStyle = `hsl(${192 + R() * 14}, ${5 + R() * 4}%, ${L}%)`;
+      c.fillRect(x + off + 1.5, r * sh + 1.5, sw - 3, sh - 3);
+      c.fillStyle = 'rgba(255,255,255,0.05)';
+      c.fillRect(x + off + 1.5, r * sh + 1.5, sw - 3, 2);
+    }
+  }
+  for (let i = 0; i < 260; i++) {
+    c.fillStyle = `rgba(30,34,36,${0.03 + R() * 0.05})`;
+    c.fillRect(R() * N, R() * N, 2 + R() * 10, 2 + R() * 8);
+  }
+  for (let i = 0; i < 40; i++) {
+    c.fillStyle = `rgba(210,214,210,${0.02 + R() * 0.03})`;
+    c.beginPath(); c.arc(R() * N, R() * N, 8 + R() * 30, 0, 7); c.fill();
+  }
+  return canvasTexture(cv, { aniso: 8 });
 }
 
 export function roofFlatTexture() {

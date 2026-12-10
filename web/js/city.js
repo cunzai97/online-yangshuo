@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { hash, clamp, pushTri, pushTriUp, mkMesh } from './util.js';
+import { hash, clamp, pushTri, pushTriUp, mkMesh, mergeGeos } from './util.js';
 import {
   PITCH, FLOORH, SHOPH, CELL_AC, CELL_BALCONY,
   facadeAtlas, shopTexture, signTexture, roofFlatTexture, roofTileTexture, concreteTexture, railTexture, awningTexture,
 } from './textures.js';
 
-const FAC_STYLES = 6, SHOP_STYLES = 16, SIGN_STYLES = 8;
+const FAC_STYLES = 7, SHOP_STYLES = 18, SIGN_STYLES = 8;
 const BAYS = 4, FLOORS = 4;
 
 // 竖直墙四边形: front=true 表示 (A,B,C) 从外侧看是逆时针
@@ -28,13 +28,47 @@ export function buildCity(osm, ground) {
   const flat = { pos: [], uv: [], nor: [] };
   const tile = { pos: [], uv: [], nor: [] };
   const plain = { pos: [], uv: [], nor: [], col: [] };
-  const ac = [], awn = [], sign = [], balc = [], rail = [], tanks = [], solars = [], sheds = [];
+  const ac = [], awn = [], sign = [], balc = [], rail = [], tanks = [], solars = [], sheds = [], eaveLan = [];
+
+  // 西街门面: 贴近西街折线的楼走西街立面/门面(青砖+红漆木+密招牌+檐下灯笼)
+  const xjSegs = [];
+  for (const rd of osm.roads || []) {
+    if (rd.n !== '西街' || !rd.p || rd.p.length < 2) continue;
+    for (let i = 0; i < rd.p.length - 1; i++) xjSegs.push([rd.p[i][0], rd.p[i][2], rd.p[i + 1][0], rd.p[i + 1][2]]);
+  }
+  // 西街的步行街中心线也纳入判定: 补的门面块挂在 ped 中心线两侧, 只认 road 线会漏掉偏移
+  for (const l of osm.ped || []) {
+    if (!l || l.length < 2) continue;
+    let isXj = false;
+    for (let i = 0; i < l.length - 1 && !isXj; i++) {
+      const x = l[i][0], z = l[i][2];
+      for (const [ax, az, bx, bz] of xjSegs) {
+        const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
+        const t = clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1);
+        if (Math.hypot(ax + dx * t - x, az + dz * t - z) < 8) { isXj = true; break; }
+      }
+    }
+    if (!isXj) continue;
+    for (let i = 0; i < l.length - 1; i++) xjSegs.push([l[i][0], l[i][2], l[i + 1][0], l[i + 1][2]]);
+  }
+  const nearXj = (x, z) => {
+    for (const [ax, az, bx, bz] of xjSegs) {
+      const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
+      const t = clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1);
+      const px = ax + dx * t - x, pz = az + dz * t - z;
+      if (px * px + pz * pz < 169) return true;
+    }
+    return false;
+  };
 
   for (let bi = 0; bi < osm.buildings.length; bi++) {
     const b = osm.buildings[bi];
     const poly = b.p, n = poly.length;
     if (n < 3) continue;
-    const style = Math.floor(hash(bi * 1.37) * FAC_STYLES);
+    let cx0 = 0, cz0 = 0;
+    for (const [x, z] of poly) { cx0 += x; cz0 += z; }
+    const xj = nearXj(cx0 / n, cz0 / n);
+    const style = xj ? 6 : Math.floor(hash(bi * 1.37) * 6);
     const cells = atlases[style].cells;
 
     // 地面: 沿轮廓每 3m 采样, 墙脚取平均, 低于墙脚的部分用勒脚补齐
@@ -49,7 +83,7 @@ export function buildCity(osm, ground) {
     }
     const y0 = gsum / gcnt;
     const ybot = Math.min(y0 - 0.5, gmin - 0.4);
-    const shop = b.shop === 1 && b.h >= SHOPH + 2;
+    const shop = (b.shop === 1 || xj) && b.h >= SHOPH + 2;
     const fy = y0 + (shop ? SHOPH : 0);
     const floors = Math.max(1, Math.round((y0 + b.h - fy) / FLOORH));
     const top = fy + floors * FLOORH;
@@ -96,14 +130,22 @@ export function buildCity(osm, ground) {
         for (let k = 0; k < nBays; k++) {
           const t0 = k / nBays, t1 = (k + 1) / nBays;
           const sx0 = ax + dx * t0, sz0 = az + dz * t0, sx1 = ax + dx * t1, sz1 = az + dz * t1;
-          const si = Math.floor(hash(bi * 7.13 + i * 3.7 + k * 1.9) * SHOP_STYLES);
+          const si = xj
+            ? 16 + Math.floor(hash(bi * 7.13 + i * 3.7 + k * 1.9) * 2)
+            : Math.floor(hash(bi * 7.13 + i * 3.7 + k * 1.9) * 16);
           wallQuad(shp[si], sx0, sz0, sx1, sz1, y0, y0 + SHOPH, mir ? 1 : 0, mir ? 0 : 1, 0, 1, nx, nz, 1, 1, front);
           const bw = len / nBays, cx = (sx0 + sx1) / 2, cz = (sz0 + sz1) / 2;
           if (hash(bi * 3.1 + i * 1.7 + k * 2.3) < 0.5) {
             awn.push([cx + nx * 0.62, y0 + SHOPH - 0.42, cz + nz * 0.62, Math.atan2(nx, nz), Math.max(1.2, bw - 0.5), Math.floor(hash(bi * 9.1 + i + k) * 6)]);
           }
-          if (hash(bi * 4.3 + i * 2.9 + k * 0.7) < 0.3) {
+          if (hash(bi * 4.3 + i * 2.9 + k * 0.7) < (xj ? 0.8 : 0.3)) {
             sign.push([cx + nx * 0.45, y0 + SHOPH + 1.7, cz + nz * 0.45, Math.atan2(nx, nz), Math.floor(hash(bi * 6.7 + i * 2 + k) * SIGN_STYLES)]);
+          }
+          if (xj) {
+            for (const qq of [-0.28, 0.28]) {
+              // 檐口线挂真实尺度灯笼: 雨篷外沿投影之下、招牌带之上, 行人视角不被篷板挡死
+              eaveLan.push([cx + (dx / len) * bw * qq + nx * 0.55, y0 + SHOPH - 0.9, cz + (dx / len) * bw * qq + nz * 0.55]);
+            }
           }
         }
       }
@@ -336,7 +378,20 @@ export function buildCity(osm, ground) {
       ([x, y, z, az]) => { q.setFromAxisAngle(up, az); mtx.compose(pos.set(x, y, z), q, scl.set(1, 1, 1)); }));
   }
 
+  const eaveMat = new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.55, emissive: new THREE.Color(1, 0.12, 0.06), emissiveIntensity: 0,
+  });
+  const eaveMesh = new THREE.InstancedMesh(mergeGeos([
+    { geo: new THREE.SphereGeometry(0.16, 10, 8), m: new THREE.Matrix4(), c: [0.85, 0.10, 0.07] },
+    { geo: new THREE.CylinderGeometry(0.065, 0.065, 0.05, 8), m: new THREE.Matrix4().makeTranslation(0, 0.16, 0), c: [0.85, 0.65, 0.2] },
+  ]), eaveMat, Math.max(1, eaveLan.length));
+  const eM = new THREE.Matrix4();
+  eaveLan.forEach(([x, y, z], i) => { eaveMesh.setMatrixAt(i, eM.makeTranslation(x, y, z)); });
+  eaveMesh.count = eaveLan.length;
+  eaveMesh.instanceMatrix.needsUpdate = true;
+
   return {
+    eaveMesh, eaveMat,
     facMeshes, shpMeshes, roofMesh, tileMesh, plainMesh,
     acMesh, balcMesh, railMesh, awnMesh, tankMesh, solarMesh, shedMesh, signMeshes,
     facMats, shpMats, signMats,

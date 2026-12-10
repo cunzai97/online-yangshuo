@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { hash, lerp, clamp, pushTri, pushTriUp, mkMesh, makeCanvas, canvasTexture } from './util.js';
-import { asphaltTexture, sidewalkTexture, cobbleTexture, concreteTexture, dirtTexture } from './textures.js';
+import { asphaltTexture, sidewalkTexture, slabTexture, concreteTexture, dirtTexture } from './textures.js';
 
 // 与 pipeline/build_world.py 的 TOWN_X/TOWN_Z 一致: 只有城区才铺人行道
 const TOWN_X = [3200, 6800], TOWN_Z = [-5200, -1200];
@@ -190,7 +190,7 @@ export function buildRoads(osm, ground, blocked) {
         for (let k = 0; k < offs.length - 1; k++) {
           const o0 = offs[k], o1 = offs[k + 1];
           quad(cob, s, 0, 1, o0, o1, 0,
-            uvOf(o0, d0, 0, 4, 4), uvOf(o1, d0, 0, 4, 4), uvOf(o1, d1, 0, 4, 4), uvOf(o0, d1, 0, 4, 4));
+            uvOf(o0, d0, 0, 8, 8), uvOf(o1, d0, 0, 8, 8), uvOf(o1, d1, 0, 8, 8), uvOf(o0, d1, 0, 8, 8));
         }
       } else {
         const dirtRoad = cls === 'track' || tier >= 5;
@@ -371,7 +371,7 @@ export function buildRoads(osm, ground, blocked) {
   const add = (b, mat) => { if (b.pos.length) meshes.push(mkMesh(b, mat)); };
   add(asph, new THREE.MeshStandardMaterial({ map: asphaltTexture(), roughness: 0.93 }));
   add(dirt, new THREE.MeshStandardMaterial({ map: dirtTexture(), roughness: 1 }));
-  add(cob, new THREE.MeshStandardMaterial({ map: cobbleTexture(), roughness: 0.85 }));
+  add(cob, new THREE.MeshStandardMaterial({ map: slabTexture(), roughness: 0.8 }));
   add(walk, new THREE.MeshStandardMaterial({ map: sidewalkTexture(), roughness: 0.9 }));
   add(curb, new THREE.MeshStandardMaterial({
     map: concreteTexture(), roughness: 0.95, vertexColors: true, side: THREE.DoubleSide,
