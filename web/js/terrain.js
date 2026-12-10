@@ -6,7 +6,7 @@ import { groundDetailTexture } from './textures.js';
 export function makeGround(t) {
   const { cols, rows, h, size_m } = t;
   const dx = size_m.x / (cols - 1), dz = size_m.z / (rows - 1);
-  const groundY = (x, z) => {
+  const sampler = (arr) => (x, z) => {
     const fx = x / dx, fz = (z + size_m.z) / dz;
     let ci = Math.floor(fx), r = Math.floor(fz);
     if (ci < 0) ci = 0; else if (ci > cols - 2) ci = cols - 2;
@@ -15,10 +15,13 @@ export function makeGround(t) {
     if (u < 0) u = 0; else if (u > 1) u = 1;
     if (v < 0) v = 0; else if (v > 1) v = 1;
     const i = r * cols + ci;
-    const a = h[i], b = h[i + 1], d = h[i + cols], e = h[i + cols + 1];
+    const a = arr[i], b = arr[i + 1], d = arr[i + cols], e = arr[i + cols + 1];
     return (u + v <= 1) ? a + (b - a) * u + (d - a) * v : e + (d - e) * (1 - u) + (b - e) * (1 - v);
   };
-  return { cols, rows, h, dx, dz, groundY };
+  const groundY = sampler(h);
+  // h0 = 河道下切前的原始地面: 桥/堤要按原始地形铺, 否则路面会被拽进水里
+  const h0 = t.h0 || h;
+  return { cols, rows, h, h0, dx, dz, groundY, groundY0: sampler(h0) };
 }
 
 // 城区判定: 120m 网格里建筑数 >= 3 的格子(再外扩一圈), 用来决定人行道/行道树/路灯

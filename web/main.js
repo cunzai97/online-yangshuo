@@ -125,7 +125,8 @@ async function main() {
 
   scene.add(buildTerrain(t, ground));
 
-  // 水面
+  // 水面: OSM 多边形 + 河带。河带是 pipeline 由 river 中心线外扩两岸生成的,
+  // 每站带自己的水面高程 —— 一条河只用一个 y 会把水面切穿山体或吊在半空
   {
     const pos = [], idx = [];
     let n = 0;
@@ -140,12 +141,24 @@ async function main() {
       for (const tr of tris) idx.push(n + tr[0], n + tr[1], n + tr[2]);
       n += w.p.length;
     }
+    for (const rv of osm.rivers || []) {
+      const L = rv.L, R = rv.R;
+      for (let i = 0; i < L.length; i++) pos.push(L[i][0], L[i][2], L[i][1], R[i][0], R[i][2], R[i][1]);
+      for (let i = 0; i < L.length - 1; i++) {
+        const a = n + i * 2;
+        idx.push(a, a + 1, a + 3, a, a + 3, a + 2);
+      }
+      n += L.length * 2;
+    }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setIndex(idx);
     g.computeVertexNormals();
+    // DoubleSide: 河带三角形绕序和湖沼多边形相反时不会整条消失;
+    // depthWrite=false: 河带和水面多边形交叠处不互相切出斑马纹
     scene.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({
-      color: 0x2f6d8a, roughness: 0.22, metalness: 0.1, transparent: true, opacity: 0.92,
+      color: 0x2f6d8a, roughness: 0.38, metalness: 0.05, transparent: true, opacity: 0.92,
+      side: THREE.DoubleSide, depthWrite: false,
     })));
   }
 
@@ -162,19 +175,21 @@ async function main() {
   const street = buildStreet(osm, ground, roads, blocked);
   for (const m of street.meshes) scene.add(m);
 
-  // 郊野树: 避开建筑与路面
+  // 郊野树: 避开建筑、路面与河道
   {
     const { cols, rows, h, dx, dz } = ground;
     const occupied = new Set();
     for (const b of osm.buildings) {
       for (const [x, z] of b.p) occupied.add(`${Math.round(x / 60)},${Math.round(z / 60)}`);
     }
+    const wet = new Set(osm.waterMask || []);   // 48m 格, 与 pipeline 的 MASK_CELL 一致
     const spots = [];
     for (let r = 2; r < rows - 2; r += 2) {
       for (let ci = 2; ci < cols - 2; ci += 2) {
         const x = ci * dx, z = -t.size_m.z + r * dz;
         const y = h[r * cols + ci];
         if (y > 320) continue;
+        if (wet.has(Math.floor(x / 48) + ',' + Math.floor(z / 48))) continue;
         const hR = h[r * cols + Math.min(ci + 2, cols - 1)], hD = h[Math.min(r + 2, rows - 1) * cols + ci];
         const slope = Math.max(Math.abs(hR - y), Math.abs(hD - y)) / (2 * Math.min(dx, dz));
         if (slope > 0.6) continue;
@@ -214,6 +229,27 @@ async function main() {
     const spr = makeLabel('西街', true);
     spr.position.set(mid[0], groundY(mid[0], mid[2]) + 12, mid[2]);
     scene.add(spr);
+  }
+  // 河名: 一条河标一次, 标在离城区最近的那站, 这样开局就能看见"漓江"两个字
+  const riverLbls = [];
+  {
+    const TX = 5000, TZ = -3200;   // 与 pipeline/roads.js 的 TOWN_X/TOWN_Z 中心一致
+    const best = new Map();
+    for (const rv of osm.rivers || []) {
+      if (!rv.n) continue;
+      for (const c of rv.C) {
+        const d = (c[0] - TX) ** 2 + (c[1] - TZ) ** 2;
+        const cur = best.get(rv.n);
+        if (!cur || d < cur.d) best.set(rv.n, { d, n: rv.n, c });
+      }
+    }
+    for (const { n, c } of best.values()) {
+      const spr = makeLabel(n, true);
+      const p = new THREE.Vector3(c[0], c[2] + 26, c[1]);
+      spr.position.copy(p);
+      scene.add(spr);
+      riverLbls.push({ spr, p, w: spr.scale.x, h: spr.scale.y });
+    }
   }
 
   // ================= 光照与天象 =================
@@ -456,6 +492,11 @@ async function main() {
       hudStreet.textContent = s ? '你在: ' + s[0] : '你在: 郊野';
     }
     sky.mesh.position.copy(camera.position);
+    // 河名标签按距离放大: 固定世界尺寸的 sprite 在几百米外只有十几个像素, 读不出字
+    for (const L of riverLbls) {
+      const k = Math.min(12, Math.max(1, camera.position.distanceTo(L.p) / 25));
+      L.spr.scale.set(L.w * k, L.h * k, 1);
+    }
     renderer.render(scene, camera);
     if (frame === 3) window.__ready = true;
     requestAnimationFrame(tick);

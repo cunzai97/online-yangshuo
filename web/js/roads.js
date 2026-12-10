@@ -15,8 +15,10 @@ export function buildRoads(osm, ground, blocked) {
   const { groundY } = ground;
   const meta = osm.meta || {};
   const PED_SETBACK = meta.pedSetback ?? 2.5;
-  // 路面贴地: 取邻域最高值, 避免地形从路中间顶穿
-  const gy = (x, z, r = 1.5) => Math.max(groundY(x, z), groundY(x + r, z), groundY(x - r, z), groundY(x, z + r), groundY(x, z - r));
+  // 路面贴地: 取邻域最高值, 避免地形从路中间顶穿。
+  // 用下切前的 h0 而不是河床: 跨河的路按原始地面铺就自然成桥/堤, 不会一头扎进水里
+  const { groundY0 } = ground;
+  const gy = (x, z, r = 1.5) => Math.max(groundY0(x, z), groundY0(x + r, z), groundY0(x - r, z), groundY0(x, z + r), groundY0(x, z - r));
 
   const asph = bag(), walk = bag(), cob = bag(), dirt = bag();
   const mark = { pos: [], uv: [], nor: [], col: [] };
