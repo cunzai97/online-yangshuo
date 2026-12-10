@@ -1,20 +1,12 @@
 #!/usr/bin/env bash
-# 启动网上阳朔 DEMO: 切性能档 -> 起静态服务(已在跑则复用) -> 打开 GUI 浏览器
+# 启动网上阳朔 DEMO: 起静态服务(已在跑则复用) -> 打开 GUI 浏览器
 #   ./run.sh              起服务并开浏览器
 #   NO_BROWSER=1 ./run.sh 只起服务(无头自检/SSH 用, 截图走 tools/shot.mjs)
+# 不改任何系统设置(电源档等), 需要的话自己 powerprofilesctl set performance
 set -euo pipefail
 cd "$(dirname "$0")"
 PORT="${PORT:-38411}"
 URL="http://127.0.0.1:$PORT/"
-
-# 省电档会压 CPU/GPU 频率, 3D 街景掉帧; 启动前切回性能档
-if command -v powerprofilesctl >/dev/null 2>&1; then
-  cur="$(powerprofilesctl get 2>/dev/null || echo unknown)"
-  if [ "$cur" != "performance" ]; then
-    powerprofilesctl set performance
-    echo "电源档: $cur -> performance"
-  fi
-fi
 
 if curl -sf -o /dev/null "$URL"; then
   echo "服务已在跑: $URL"
