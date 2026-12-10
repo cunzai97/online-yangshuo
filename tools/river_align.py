@@ -2,6 +2,8 @@
 # 漓江同轴量化: 沿我们的河道折线每 step 米采样, 在正规参考底图(refs/ref_core.png)上
 # 找最近的水系像素, 给出命中率与偏移米数。数据/参考图刷新后可直接复跑。
 # 用法: python3 tools/river_align.py [--ref refs/ref_core] [--name 漓江] [--step 20]
+# 整条漓江(17.4km)的参考图: ref_tiles 的 --bbox 顺序是 west,north,east,south
+#   python3 tools/ref_tiles.py --style osm --z 15 --bbox 110.4899,24.8229,110.5624,24.7666 --out refs/ref_lj
 import argparse, json, math, os
 from PIL import Image
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
