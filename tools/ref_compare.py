@@ -45,8 +45,13 @@ def main():
     for w in osm["waters"] or []:
         if len(w["p"] or []) > 2:
             line(w["p"], True, fill=(0, 120, 255, 150))
+    def zof(q):  # rivers.L = [x, z, 高程]: 河道折线的 z 在第二位, 末位是高程
+        return q[1]
+
     for rv in osm["rivers"] or []:
-        line(rv["L"] or [], width=max(1, round((rv["w"] or 30) * ref['px_per_m'] * 0.5)), fill=(0, 120, 255, 200))
+        q = [P(p[0], p[1]) for p in (rv["L"] or [])]
+        if len(q) > 1:
+            d.line(q, width=max(1, round((rv["w"] or 30) * ref['px_per_m'] * 0.5)), fill=(0, 120, 255, 200))
     for b in osm["buildings"]:
         if len(b["p"]) > 2:
             line(b["p"], True, fill=(255, 40, 200, 110), outline=(255, 40, 200, 220))
@@ -72,10 +77,11 @@ def main():
     bx = [p for p in [(sum(q[0] for q in b["p"]) / len(b["p"]), sum(q[-1] for q in b["p"]) / len(b["p"])) for b in osm["buildings"]]
           if 0 <= P(*p)[0] < W and 0 <= P(*p)[1] < H]
     inb = lambda pts: any(0 <= P(q[0], q[-1])[0] < W and 0 <= P(q[0], q[-1])[1] < H for q in pts)
+    inrv = lambda pts: any(0 <= P(q[0], zof(q))[0] < W and 0 <= P(q[0], zof(q))[1] < H for q in pts)
     print('参考图 %s %dx%d z%d  m/px=%.2f' % (ref['style'], W, H, z, ref['m_per_px']))
     print('框内: 建筑质心 %d / 全图 %d · 道路 %d · 水体 %d · 河流 %d · 步行街 %d' % (
         len(bx), len(osm["buildings"]), sum(1 for r in osm["roads"] if inb(r["p"] or [])),
-        sum(1 for w in osm["waters"] or [] if inb(w["p"] or [])), sum(1 for r in osm["rivers"] or [] if inb(r["L"] or [])),
+        sum(1 for w in osm["waters"] or [] if inb(w["p"] or [])), sum(1 for r in osm["rivers"] or [] if inrv(r["L"] or [])),
         sum(1 for l in osm["ped"] or [] if inb(l))))
     print('WROTE %s_side.png %s_overlay.png' % (a.out, a.out))
 
