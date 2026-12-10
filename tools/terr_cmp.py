@@ -69,7 +69,8 @@ def main():
     ref = ref.crop((0, 0, Wpx, Hpx))
     ref.save('refs/hill_ref.png')
 
-    h = ter['h']
+    which = __import__('os').environ.get('HKEY', 'h')
+    h = ter[which]
     hs = bytearray(Wpx * Hpx)
     zen = 45.0 * math.pi / 180                  # 光照高度角 45°, 方位 315°(左上)
     az = 225.0 * math.pi / 180  # 实测 World Hillshade 的梯度/方位约定与 ESRI 文档相反: 315° 时 r=0.03, 225° 才到 0.51
