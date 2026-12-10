@@ -106,4 +106,5 @@ python3 pipeline/build_world.py  # raw/merged.json -> web/world/osm.json
 
 ## 数据署名
 
-地图数据 © OpenStreetMap contributors (ODbL)。地形 SRTM（公共领域）。代码 MIT。
+地图数据 © OpenStreetMap contributors (ODbL)。地形 SRTM（公共领域）。代码 MIT（见 LICENSE）。
+Three.js r160 为 MIT（© Three.js Authors），`web/vendor/three.module.js` 文件头保留其版权与 SPDX 标识。
