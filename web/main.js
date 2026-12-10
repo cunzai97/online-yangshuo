@@ -5,6 +5,7 @@ import { buildCity } from './js/city.js';
 import { buildRoads } from './js/roads.js';
 import { buildStreet } from './js/street.js';
 import { loadContent } from './js/loader.js';
+import { makeWorldMap, drawMapOverlay, clampZoom, mapPoint, nearestPlace } from './js/map2d.js';
 
 // 角度差折到 (-π, π], 用于朝向缓动走最短弧
 const wrapA = (a) => { a = (a + Math.PI) % (2 * Math.PI); return (a < 0 ? a + 2 * Math.PI : a) - Math.PI; };
@@ -225,6 +226,44 @@ async function main() {
   }
 
   const { blocked } = makeCollision(osm.buildings);
+
+  // M 键俯视地图: 底图烘一次(含西街补的铺面, 让地图和你眼前看到的世界同一份数据), 每帧只切窗口
+  const worldMap = makeWorldMap(osm, content);
+  const mapCv = document.createElement('canvas');
+  mapCv.id = 'worldmap';
+  Object.assign(mapCv.style, {
+    position: 'fixed', left: '0', top: '0', width: '100%', height: '100%',
+    display: 'none', background: 'rgba(12,14,18,0.94)', cursor: 'crosshair', zIndex: '30',
+  });
+  document.body.appendChild(mapCv);
+  const mapCtx = mapCv.getContext('2d');
+  let mapOpen = false, mapZoom = 800;
+  const sizeMap = () => { mapCv.width = innerWidth; mapCv.height = innerHeight; };
+  const setMap = (v) => { mapOpen = v; mapCv.style.display = v ? 'block' : 'none'; if (v) sizeMap(); };
+  addEventListener('wheel', (e) => {
+    if (!mapOpen) return;
+    e.preventDefault();
+    mapZoom = clampZoom(mapZoom * Math.exp(e.deltaY * 0.0012));
+  }, { passive: false });
+  // 点地图传送: 落到离点击点最近那条路上还能站人的地方, 站进楼里/河里没意义
+  mapCv.addEventListener('click', (e) => {
+    if (!mapOpen) return;
+    const p = mapPoint(worldMap, e.clientX, e.clientY);
+    if (!p) return;
+    const hit = nearestPlace(worldMap, p.x, p.z, (x, z) => blocked(x, z, R_BODY));
+    if (!hit) return;
+    const name = streetAt(hit.x, hit.z) || hit.name || '无名路';
+    worldMap.note = '已传送: ' + name;
+    poseStat[0] = Math.round(hit.x); poseStat[1] = Math.round(hit.z);
+    if (mode === 'walk') {
+      px = hit.x; pz = hit.z;
+      vy = 0; jumpOff = 0; landDip = 0; onGround = true;
+      py = roads.surfaceAt(px, pz) + eyeH;
+    } else {
+      camera.position.set(hit.x, groundY(hit.x, hit.z) + 130, hit.z);
+    }
+    hudStreet.textContent = '你在: ' + name;
+  });
   const city = buildCity(osm, ground);
   for (const m of [...city.facMeshes, ...city.shpMeshes, ...city.signMeshes]) scene.add(m);
   scene.add(city.roofMesh, city.tileMesh, city.plainMesh, city.acMesh, city.balcMesh, city.railMesh,
@@ -430,6 +469,7 @@ async function main() {
     if (e !== undefined && !Number.isNaN(e)) flyPitch = e;
     camera.position.set(a, groundY(a, b) + (c2 || 130), b);
   }
+  if (params.get('zoom')) mapZoom = clampZoom(Number(params.get('zoom')));
 
   const lock = document.getElementById('lock');
   lock.addEventListener('click', () => renderer.domElement.requestPointerLock());
@@ -450,6 +490,7 @@ async function main() {
   addEventListener('keydown', (e) => {
     keys[e.code] = true;
     if (e.code === 'KeyV') toggleMode();
+    if (e.code === 'KeyM') setMap(!mapOpen);
     if (e.code === 'Digit1') setMode('day');
     if (e.code === 'Digit2') setMode('dusk');
     if (e.code === 'Digit3') setMode('night');
@@ -563,11 +604,25 @@ async function main() {
       L.spr.scale.set(L.w * k, L.h * k, 1);
     }
     renderer.render(scene, camera);
+    // 无头验收要能实时读到传送后的落点, 出生时那一份 stats 不够用(软渲染几 fps 时 16 帧要好几秒)
+    poseStat[0] = Math.round(mode === 'walk' ? px : camera.position.x);
+    poseStat[1] = Math.round(mode === 'walk' ? pz : camera.position.z);
+    poseStat[2] = Math.round(mapZoom);
+    // 朝向取相机真实视线: 步行用 viewYaw(带缓动)、飞行用 startYaw, 两条路径都无需分别处理
+    if (mapOpen) {
+      camera.getWorldDirection(fwd);
+      drawMapOverlay(mapCtx, mapCv.width, mapCv.height, worldMap, {
+        x: mode === 'walk' ? px : camera.position.x,
+        z: mode === 'walk' ? pz : camera.position.z,
+        yaw: Math.atan2(-fwd.x, -fwd.z),
+      }, mapZoom);
+    }
     if (frame === 3) window.__ready = true;
     requestAnimationFrame(tick);
   }
 
   setMode(params.get('mode') || 'dusk');
+  if (params.get('map') === '1') setMap(true);
   if (mode === 'walk') {
     py = roads.surfaceAt(px, pz) + EYE_STAND;
     camera.position.set(px, py, pz);
@@ -582,10 +637,12 @@ async function main() {
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(innerWidth, innerHeight);
+    if (mapOpen) sizeMap();
   });
+  const poseStat = [0, 0, 0];
   window.__stats = {
     city: osm.buildings.length, roads: roads.stats, street: street.stats, eave: city.eaveMesh.count,
-    spawn: [Math.round(px), Math.round(pz), +yawW.toFixed(3)],
+    spawn: [Math.round(px), Math.round(pz), +yawW.toFixed(3)], pose: poseStat,
   };
   console.log('STATS ' + JSON.stringify(window.__stats));
   requestAnimationFrame(tick);

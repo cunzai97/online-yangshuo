@@ -21,10 +21,11 @@ try {
   await page.goto('http://127.0.0.1:38411/' + query, { waitUntil: 'domcontentloaded', timeout: 20000 });
   await page.waitForFunction(() => window.__ready === true, null, { timeout: 90000 });
   await page.waitForTimeout(waitMs);
-  const data = await page.evaluate(() => {
-    const cv = document.querySelector('canvas');
+  const sel = process.argv[5] || 'canvas';
+  const data = await page.evaluate((s) => {
+    const cv = document.querySelector(s);
     return cv ? cv.toDataURL('image/png') : 'NO_CANVAS';
-  });
+  }, sel);
   if (!data.startsWith('data:image/png;base64,')) throw new Error('bad canvas data: ' + data.slice(0, 80));
   const path = `captures/${name}.png`;
   writeFileSync(path, Buffer.from(data.split(',')[1], 'base64'));
