@@ -1,0 +1,387 @@
+import * as THREE from 'three';
+import { hash, lerp, clamp, pushTri, pushTriUp, mkMesh, makeCanvas, canvasTexture } from './util.js';
+import { asphaltTexture, sidewalkTexture, cobbleTexture, concreteTexture, dirtTexture } from './textures.js';
+
+// 与 pipeline/build_world.py 的 TOWN_X/TOWN_Z 一致: 只有城区才铺人行道
+const TOWN_X = [3200, 6800], TOWN_Z = [-5200, -1200];
+const inTown = (x, z) => x >= TOWN_X[0] && x <= TOWN_X[1] && z >= TOWN_Z[0] && z <= TOWN_Z[1];
+
+const SW_IN = 0.15;          // 路缘石宽
+const SW_W = 3.85;           // 人行道宽 (SW_IN + SW_W = 4.0 = pipeline 的 SETBACK, 人行道外沿正好贴建筑立面)
+const CELL = 16;             // 路面查询网格
+const bag = () => ({ pos: [], uv: [], nor: [] });
+
+export function buildRoads(osm, ground, blocked) {
+  const { groundY } = ground;
+  const meta = osm.meta || {};
+  const PED_SETBACK = meta.pedSetback ?? 2.5;
+  // 路面贴地: 取邻域最高值, 避免地形从路中间顶穿
+  const gy = (x, z, r = 1.5) => Math.max(groundY(x, z), groundY(x + r, z), groundY(x - r, z), groundY(x, z + r), groundY(x, z - r));
+
+  const asph = bag(), walk = bag(), cob = bag(), dirt = bag();
+  const mark = { pos: [], uv: [], nor: [], col: [] };
+  const curb = { pos: [], uv: [], nor: [], col: [] };
+  const segs = [];
+  const grid = new Map();
+  const key = (cx, cz) => cx * 4096 + cz;
+  const addSeg = (s) => {
+    segs.push(s);
+    const m = s.omax + 1;
+    for (let cx = Math.floor((Math.min(s.x0, s.x1) - m) / CELL); cx <= Math.floor((Math.max(s.x0, s.x1) + m) / CELL); cx++) {
+      for (let cz = Math.floor((Math.min(s.z0, s.z1) - m) / CELL); cz <= Math.floor((Math.max(s.z0, s.z1) + m) / CELL); cz++) {
+        const k = key(cx, cz);
+        let l = grid.get(k);
+        if (!l) grid.set(k, l = []);
+        l.push(s);
+      }
+    }
+  };
+  const yAt = (s, t, o) => {
+    const oa = s.offs;
+    let i = 0;
+    while (i < oa.length - 2 && o > oa[i + 1]) i++;
+    const f = clamp((o - oa[i]) / (oa[i + 1] - oa[i] || 1), 0, 1);
+    return lerp(lerp(s.yA[i], s.yB[i], t), lerp(s.yA[i + 1], s.yB[i + 1], t), f);
+  };
+  // 段内 (t 沿路, o 横向) -> 世界坐标
+  const pt = (s, t, o, ex = 0) => [
+    lerp(s.x0, s.x1, t) + lerp(s.oxA, s.oxB, t) * o,
+    yAt(s, t, o) + ex,
+    lerp(s.z0, s.z1, t) + lerp(s.ozA, s.ozB, t) * o,
+  ];
+  const quad = (b, s, t0, t1, o0, o1, ex, uvA, uvB, uvC, uvD) => {
+    const A = pt(s, t0, o0, ex), B = pt(s, t0, o1, ex), C = pt(s, t1, o1, ex), D = pt(s, t1, o0, ex);
+    pushTriUp(b, A, B, C, uvA, uvB, uvC);
+    pushTriUp(b, A, C, D, uvA, uvC, uvD);
+  };
+
+  const lampSpots = [], treeSpots = [];
+
+  // 第一遍: 把每条路的车行带(人行道也含在内)登记进网格。
+  // 双幅路/平行路的人行道经常整条压在邻路车行带上, 不剔除就会互相盖出斑块和"广场"。
+  const isPed = (rd) => rd.c === 'pedestrian' || rd.n === '西街' || rd.n === '县前街';
+  const bandW = (rd) => (isPed(rd) ? rd.w / 2 + PED_SETBACK : rd.w / 2);
+  const footGrid = new Map();
+  osm.roads.forEach((rd, ri) => {
+    const raw = rd.p;
+    if (!raw || raw.length < 2) return;
+    const W = bandW(rd);
+    for (let i = 0; i < raw.length - 1; i++) {
+      const ax = raw[i][0], az = raw[i][2], bx = raw[i + 1][0], bz = raw[i + 1][2];
+      for (let cx = Math.floor((Math.min(ax, bx) - W) / CELL); cx <= Math.floor((Math.max(ax, bx) + W) / CELL); cx++) {
+        for (let cz = Math.floor((Math.min(az, bz) - W) / CELL); cz <= Math.floor((Math.max(az, bz) + W) / CELL); cz++) {
+          const k = key(cx, cz);
+          let l = footGrid.get(k);
+          if (!l) footGrid.set(k, l = []);
+          l.push(ri);
+        }
+      }
+    }
+  });
+  const overOtherRoad = (x, z, skip) => {
+    const l = footGrid.get(key(Math.floor(x / CELL), Math.floor(z / CELL)));
+    if (!l) return false;
+    for (const ri of l) {
+      if (ri === skip) continue;
+      const raw = osm.roads[ri].p;
+      if (!raw) continue;
+      const W = bandW(osm.roads[ri]);
+      for (let i = 0; i < raw.length - 1; i++) {
+        const ax = raw[i][0], az = raw[i][2], dx = raw[i + 1][0] - ax, dz = raw[i + 1][2] - az;
+        const l2 = dx * dx + dz * dz || 1;
+        const t = clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1);
+        const px = ax + dx * t - x, pz = az + dz * t - z;
+        if (px * px + pz * pz < W * W) return true;
+      }
+    }
+    return false;
+  };
+
+  osm.roads.forEach((rd, ri) => {
+    const cls = rd.c, hw = rd.w / 2, tier = rd.t;
+    const ped = isPed(rd);
+    const minor = tier >= 4;
+    // 每条路抬升量不同: 路口两条路重叠时高的一层稳定胜出, 不再深度打架
+    const lift = 0.08 + tier * 0.02 + hash(ri * 1.91) * 0.012;
+    const raw = rd.p;
+    if (!raw || raw.length < 2) return;
+    const town = raw.some((p) => inTown(p[0], p[2]));
+    const step = town ? 8 : 30;
+
+    const pts = [];
+    for (let i = 0; i < raw.length - 1; i++) {
+      const x0 = raw[i][0], z0 = raw[i][2], x1 = raw[i + 1][0], z1 = raw[i + 1][2];
+      const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / step));
+      for (let k = 0; k < n; k++) pts.push([x0 + (x1 - x0) * k / n, z0 + (z1 - z0) * k / n]);
+    }
+    pts.push([raw[raw.length - 1][0], raw[raw.length - 1][2]]);
+    const N = pts.length;
+    if (N < 2) return;
+
+    const dir = (a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l]; };
+    const W = ped ? hw + PED_SETBACK : hw;                  // 铺装半宽
+    const swIn = hw + SW_IN, swOut = hw + SW_IN + SW_W;
+    const hasSW = town && !ped && !minor;
+    const offs = ped ? [-W, -W / 2, 0, W / 2, W] : [-hw, 0, hw];
+
+    const nodes = [];
+    let dist = 0;
+    for (let i = 0; i < N; i++) {
+      const [x, z] = pts[i];
+      if (i > 0) dist += Math.hypot(x - pts[i - 1][0], z - pts[i - 1][1]);
+      const dIn = i > 0 ? dir(pts[i - 1], pts[i]) : dir(pts[0], pts[1]);
+      const dOut = i < N - 1 ? dir(pts[i], pts[i + 1]) : dir(pts[N - 2], pts[N - 1]);
+      const n0 = [-dIn[1], dIn[0]], n1 = [-dOut[1], dOut[0]];
+      let mx = n0[0] + n1[0], mz = n0[1] + n1[1];
+      const ml = Math.hypot(mx, mz);
+      if (ml < 1e-4) { mx = n0[0]; mz = n0[1]; } else { mx /= ml; mz /= ml; }
+      const sc = 1 / Math.max(0.6, mx * n0[0] + mz * n0[1]);   // 斜接修正, 拐弯处路面不收窄
+      const ox = mx * sc, oz = mz * sc;
+      const ys = offs.map((o) => gy(x + ox * o, z + oz * o) + lift);
+      const secM = new Map(offs.map((o, k) => [o, ys[k]]));
+      if (hasSW) {
+        const yl = ys[2] + 0.15, yr = ys[0] + 0.15;
+        const ylo = Math.max(yl, gy(x + ox * swOut, z + oz * swOut) + 0.15);
+        const yro = Math.max(yr, gy(x - ox * swOut, z - oz * swOut) + 0.15);
+        secM.set(-swIn, yr).set(-swOut, yro).set(swIn, yl).set(swOut, ylo);
+      }
+      nodes.push({ x, z, ox, oz, dist, secM, town: inTown(x, z) });
+    }
+
+    for (let i = 0; i < N - 1; i++) {
+      const a = nodes[i], b = nodes[i + 1];
+      const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz);
+      if (len < 0.05) continue;
+      // 人行道带大部分压在别的路车行带上时这一侧不铺(双幅路/路口);
+      // 只压住一小半的(路边小径横穿)保留, 否则会在路缘漏出地形缝
+      const bandMid = (swIn + swOut) / 2;
+      const swOK = (sgn) => {
+        if (!hasSW) return false;
+        let hit = 0;
+        for (const tt of [0.2, 0.5, 0.8]) {
+          for (const o of [swIn + 0.25, bandMid, swOut - 0.25]) {
+            const x = lerp(a.x, b.x, tt) + lerp(a.ox, b.ox, tt) * (sgn * o);
+            const z = lerp(a.z, b.z, tt) + lerp(a.oz, b.oz, tt) * (sgn * o);
+            if (overOtherRoad(x, z, ri)) hit++;
+          }
+        }
+        return hit < 5;
+      };
+      const swL = swOK(-1), swR = swOK(1);
+      const oa = [], ya = [], yb = [];
+      for (const o of offs) { oa.push(o); ya.push(a.secM.get(o)); yb.push(b.secM.get(o)); }
+      if (swL) { oa.unshift(-swOut, -swIn); ya.unshift(a.secM.get(-swOut), a.secM.get(-swIn)); yb.unshift(b.secM.get(-swOut), b.secM.get(-swIn)); }
+      if (swR) { oa.push(swIn, swOut); ya.push(a.secM.get(swIn), a.secM.get(swOut)); yb.push(b.secM.get(swIn), b.secM.get(swOut)); }
+      const s = {
+        x0: a.x, z0: a.z, x1: b.x, z1: b.z, len, len2: len * len,
+        oxA: a.ox, ozA: a.oz, oxB: b.ox, ozB: b.oz,
+        nx: -dz / len, nz: dx / len,
+        offs: oa, yA: ya, yB: yb,
+        d0: a.dist, d1: b.dist, omax: oa[oa.length - 1],
+        hw, ped, minor, tier, ri, swL, swR,
+      };
+      addSeg(s);
+      const uvOf = (o, d, u0, uw, vw) => [u0 + (o + W) / uw, d / vw];
+      const d0 = a.dist, d1 = b.dist;
+
+      if (ped) {
+        for (let k = 0; k < offs.length - 1; k++) {
+          const o0 = offs[k], o1 = offs[k + 1];
+          quad(cob, s, 0, 1, o0, o1, 0,
+            uvOf(o0, d0, 0, 4, 4), uvOf(o1, d0, 0, 4, 4), uvOf(o1, d1, 0, 4, 4), uvOf(o0, d1, 0, 4, 4));
+        }
+      } else {
+        const dirtRoad = cls === 'track' || tier >= 5;
+        const b2 = dirtRoad ? dirt : asph;
+        for (let k = 0; k < offs.length - 1; k++) {
+          const o0 = offs[k], o1 = offs[k + 1];
+          quad(b2, s, 0, 1, o0, o1, 0,
+            uvOf(o0, d0, 0, 16, 16), uvOf(o1, d0, 0, 16, 16), uvOf(o1, d1, 0, 16, 16), uvOf(o0, d1, 0, 16, 16));
+        }
+      }
+
+      if (hasSW) {
+        // 人行道铺装 + 路缘石立面 + 外沿裙边
+        // 人行道从车行带边缘(hw)起铺: 若从 swIn 起铺, 4.0~4.15m 会漏一条地形缝
+        for (const sgn of [1, -1]) {
+          if (sgn > 0 ? !s.swR : !s.swL) continue;
+          const i0 = sgn * hw, i1 = sgn * swOut;
+          const u0 = sgn > 0 ? 0 : 1, u1 = sgn > 0 ? 1 : 0;
+          const vw = SW_IN + SW_W;
+          quad(walk, s, 0, 1, i0, i1, 0.12,
+            [u0, d0 / vw], [u1, d0 / vw], [u1, d1 / vw], [u0, d1 / vw]);
+          const ci = i0;
+          const A = pt(s, 0, ci, -0.3), B = pt(s, 1, ci, -0.3), C = pt(s, 1, ci, 0.12), D = pt(s, 0, ci, 0.12);
+          pushTri(curb, A, B, C, [0, 0], [len / 2, 0], [len / 2, 0.42]);
+          pushTri(curb, A, C, D, [0, 0], [len / 2, 0.42], [0, 0.42]);
+          const co = sgn > 0 ? swOut : -swOut;
+          const E = pt(s, 0, co, 0), F = pt(s, 1, co, 0);
+          const gE = groundY(E[0], E[2]) - 0.6, gF = groundY(F[0], F[2]) - 0.6;
+          pushTri(curb, [E[0], gE, E[2]], [F[0], gF, F[2]], F, [0, 0], [len / 2, 0], [len / 2, 1]);
+          pushTri(curb, [E[0], gE, E[2]], F, E, [0, 0], [len / 2, 1], [0, 1]);
+          for (let k = 0; k < 12; k++) curb.col.push(0.72, 0.72, 0.72);
+        }
+      } else if (!ped) {
+        // 城外道路: 两侧裙边盖住贴地缝隙
+        for (const sgn of [1, -1]) {
+          const co = sgn * W;
+          const E = pt(s, 0, co, 0), F = pt(s, 1, co, 0);
+          const gE = groundY(E[0], E[2]) - 0.5, gF = groundY(F[0], F[2]) - 0.5;
+          pushTri(curb, [E[0], gE, E[2]], [F[0], gF, F[2]], F, [0, 0], [len / 2, 0], [len / 2, 1]);
+          pushTri(curb, [E[0], gE, E[2]], F, E, [0, 0], [len / 2, 1], [0, 1]);
+          for (let k = 0; k < 6; k++) curb.col.push(0.5, 0.47, 0.42);
+        }
+      }
+
+      // 标线: 中心黄虚线 + 白色边线
+      if (!ped && !minor && rd.w >= 7) {
+        const mk = (o0, o1, col) => {
+          const c = col ? [1, 1, 1] : [0.95, 0.75, 0.15];
+          const n0 = mark.pos.length / 3;
+          quad(mark, s, 0, 1, o0, o1, 0.02, [0, 0], [1, 0], [1, 1], [0, 1]);
+          for (let k = n0; k < mark.pos.length / 3; k++) mark.col.push(c[0], c[1], c[2]);
+        };
+        for (let k = Math.floor(d0 / 10); k * 10 < d1; k++) {
+          const e0 = Math.max(d0, k * 10), e1 = Math.min(d1, k * 10 + 4);
+          if (e1 - e0 < 0.3) continue;
+          const t0 = (e0 - d0) / (d1 - d0), t1 = (e1 - d0) / (d1 - d0);
+          const A = pt(s, t0, -0.08, 0.02), B = pt(s, t0, 0.08, 0.02), C = pt(s, t1, 0.08, 0.02), D = pt(s, t1, -0.08, 0.02);
+          const n0 = mark.pos.length / 3;
+          pushTriUp(mark, A, B, C, [0, 0], [1, 0], [1, 1]);
+          pushTriUp(mark, A, C, D, [0, 0], [1, 1], [0, 1]);
+          for (let k2 = n0; k2 < mark.pos.length / 3; k2++) mark.col.push(0.95, 0.75, 0.15);
+        }
+        if (rd.w >= 10) { mk(hw - 0.42, hw - 0.27, true); mk(-hw + 0.27, -hw + 0.42, true); }
+      }
+
+      // 行道树 / 路灯落点(城区, 避开路口)
+      if (hasSW && blocked) {
+        const span = d1 - d0;
+        for (const [every, off, sink] of [[13, swOut - 0.7, treeSpots], [27, hw + 0.55, lampSpots]]) {
+          for (let k = Math.floor(d0 / every); k * every < d1; k++) {
+            const e = k * every;
+            if (e < d0 + 0.5 || e > d1 - 0.5 || span < 1) continue;
+            const t = (e - d0) / span;
+            const side = (k % 2) ? 1 : -1;
+            if (side > 0 ? !s.swR : !s.swL) continue;
+            const p = pt(s, t, side * off, 0.12);
+            if (!inTown(p[0], p[2])) continue;
+            sink.push([p[0], p[1], p[2], side, s]);
+          }
+        }
+      }
+    }
+  });
+
+  // 路面查询: 玩家/行人踩在铺装上, 而不是踩进地形里
+  const walkAt = (x, z) => {
+    const l = grid.get(key(Math.floor(x / CELL), Math.floor(z / CELL)));
+    if (!l) return -1e9;
+    let best = -1e9;
+    for (const s of l) {
+      const t = clamp(((x - s.x0) * (s.x1 - s.x0) + (z - s.z0) * (s.z1 - s.z0)) / s.len2, 0, 1);
+      const px = s.x0 + (s.x1 - s.x0) * t, pz = s.z0 + (s.z1 - s.z0) * t;
+      const ddx = x - px, ddz = z - pz;
+      if (ddx * ddx + ddz * ddz > s.omax * s.omax) continue;
+      const ao = ddx * s.nx + ddz * s.nz;
+      // 人行道面比查询面高一个路缘台阶(0.12), 否则行人脚陷进铺装里
+      let y = yAt(s, t, ao);
+      if ((s.swL || s.swR) && Math.abs(ao) > s.hw + 0.01) y += 0.12;
+      if (y > best) best = y;
+    }
+    return best;
+  };
+  const surfaceAt = (x, z) => Math.max(groundY(x, z), walkAt(x, z));
+  // 点是否落在别的路的路面上(用来剔除路口上的树/灯)
+  const onAsphalt = (x, z, self) => {
+    const l = grid.get(key(Math.floor(x / CELL), Math.floor(z / CELL)));
+    if (!l) return false;
+    for (const s of l) {
+      if (s === self || s.ped) continue;
+      const t = clamp(((x - s.x0) * (s.x1 - s.x0) + (z - s.z0) * (s.z1 - s.z0)) / s.len2, 0, 1);
+      const ddx = x - (s.x0 + (s.x1 - s.x0) * t), ddz = z - (s.z0 + (s.z1 - s.z0) * t);
+      if (ddx * ddx + ddz * ddz < (s.hw + 0.3) * (s.hw + 0.3)) return true;
+    }
+    return false;
+  };
+
+  // ---- 行道树 ----
+  const trees = treeSpots.filter(([x, y, z, side, s]) => !onAsphalt(x, z, s) && !(blocked && blocked(x, z, 0.6)));
+  const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  const pos = new THREE.Vector3(), scl = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
+  const trunkMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.11, 0.17, 1, 6),
+    new THREE.MeshStandardMaterial({ color: 0x5a4634, roughness: 1 }), trees.length);
+  const crownMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true }), trees.length);
+  trees.forEach(([x, y, z], i) => {
+    const h = 2.6 + hash(i * 3.3) * 1.2, r = 1.5 + hash(i * 5.7) * 0.9;
+    mtx.compose(pos.set(x, y + h / 2, z), q.identity(), scl.set(1, h, 1));
+    trunkMesh.setMatrixAt(i, mtx);
+    mtx.compose(pos.set(x, y + h + r * 0.55, z), q.identity(), scl.set(r, r * 0.85, r));
+    crownMesh.setMatrixAt(i, mtx);
+    const g = 0.32 + hash(i * 7.1) * 0.16;
+    crownMesh.setColorAt(i, col.setRGB(g * 0.62, g, g * 0.42));
+  });
+  trunkMesh.instanceMatrix.needsUpdate = true;
+  crownMesh.instanceMatrix.needsUpdate = true;
+  if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
+
+  // ---- 路灯 ----
+  const lamps = lampSpots.filter(([x, y, z, side, s]) => !onAsphalt(x, z, s));
+  const poleMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.06, 0.09, 6.4, 6),
+    new THREE.MeshStandardMaterial({ color: 0x3a3f44, roughness: 0.6, metalness: 0.5 }), lamps.length);
+  const armMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1.5, 0.07, 0.07),
+    new THREE.MeshStandardMaterial({ color: 0x3a3f44, roughness: 0.6, metalness: 0.5 }), lamps.length);
+  const headMat = new THREE.MeshStandardMaterial({ color: 0xd8d2c0, emissive: 0xffd9a0, emissiveIntensity: 0, roughness: 0.4 });
+  const headMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.62, 0.1, 0.26), headMat, lamps.length);
+  const glowTex = (() => {
+    const [cv, c] = makeCanvas(128, 128);
+    const g = c.createRadialGradient(64, 64, 2, 64, 64, 64);
+    g.addColorStop(0, 'rgba(255,214,150,0.95)'); g.addColorStop(0.45, 'rgba(255,190,120,0.35)'); g.addColorStop(1, 'rgba(255,170,90,0)');
+    c.fillStyle = g; c.fillRect(0, 0, 128, 128);
+    return canvasTexture(cv, { repeat: false, aniso: 1 });
+  })();
+  const glowMat = new THREE.MeshBasicMaterial({
+    map: glowTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
+    depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  const glowMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), glowMat, lamps.length);
+  lamps.forEach(([x, y, z, side, s], i) => {
+    // 灯臂朝路中: 落点处沿路的横向向量乘 side 即"从路中指向灯"
+    const t = clamp(((x - s.x0) * (s.x1 - s.x0) + (z - s.z0) * (s.z1 - s.z0)) / s.len2, 0, 1);
+    const lx = lerp(s.oxA, s.oxB, t) * side, lz = lerp(s.ozA, s.ozB, t) * side;
+    const az = Math.atan2(lz, -lx);                        // 绕 y 转后局部 +x 指向路中
+    mtx.compose(pos.set(x, y + 3.2, z), q.identity(), scl.set(1, 1, 1));
+    poleMesh.setMatrixAt(i, mtx);
+    q.setFromAxisAngle(up, az);
+    mtx.compose(pos.set(x - lx * 0.7, y + 6.35, z - lz * 0.7), q, scl.set(1, 1, 1));
+    armMesh.setMatrixAt(i, mtx);
+    mtx.compose(pos.set(x - lx * 1.4, y + 6.28, z - lz * 1.4), q, scl.set(1, 1, 1));
+    headMesh.setMatrixAt(i, mtx);
+    const gp = pt(s, t, side * Math.max(0, s.hw - 1.6), 0.05);   // 光斑贴在路面上
+    mtx.compose(pos.set(gp[0], gp[1], gp[2]), q.identity(), scl.set(11, 1, 11));
+    glowMesh.setMatrixAt(i, mtx);
+  });
+  for (const m of [poleMesh, armMesh, headMesh, glowMesh]) m.instanceMatrix.needsUpdate = true;
+
+  // ---- 材质 ----
+  const meshes = [];
+  const add = (b, mat) => { if (b.pos.length) meshes.push(mkMesh(b, mat)); };
+  add(asph, new THREE.MeshStandardMaterial({ map: asphaltTexture(), roughness: 0.93 }));
+  add(dirt, new THREE.MeshStandardMaterial({ map: dirtTexture(), roughness: 1 }));
+  add(cob, new THREE.MeshStandardMaterial({ map: cobbleTexture(), roughness: 0.85 }));
+  add(walk, new THREE.MeshStandardMaterial({ map: sidewalkTexture(), roughness: 0.9 }));
+  add(curb, new THREE.MeshStandardMaterial({
+    map: concreteTexture(), roughness: 0.95, vertexColors: true, side: THREE.DoubleSide,
+  }));
+  const markMat = new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  add(mark, markMat);
+
+  return {
+    meshes, trunkMesh, crownMesh, poleMesh, armMesh, headMesh, glowMesh, headMat, glowMat,
+    surfaceAt, walkAt, onAsphalt, segs,
+    stats: { segs: segs.length, trees: trees.length, lamps: lamps.length },
+  };
+}

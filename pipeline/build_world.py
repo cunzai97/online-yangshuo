@@ -126,6 +126,66 @@ def main():
             pts.append((round(x, 1), round(y, 1), round(z, 1)))
         roads.append({"c": cls, "w": w, "t": tier, "n": e.get("tags", {}).get("name"), "p": pts})
 
+    # ---- 多边形相交工具(补楼不能压已有建筑/步行街) ----
+    def _ccw(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    def _seg_hit(p1, p2, p3, p4):
+        d1, d2 = _ccw(p3, p4, p1), _ccw(p3, p4, p2)
+        d3, d4 = _ccw(p1, p2, p3), _ccw(p1, p2, p4)
+        return (d1 > 0) != (d2 > 0) and (d3 > 0) != (d4 > 0)
+
+    def _inside(pt, poly):
+        x, z = pt
+        c = False
+        for i in range(len(poly)):
+            x1, z1 = poly[i]
+            x2, z2 = poly[(i + 1) % len(poly)]
+            if (z1 > z) != (z2 > z) and x < (x2 - x1) * (z - z1) / (z2 - z1) + x1:
+                c = not c
+        return c
+
+    def polys_overlap(A, B):
+        for i in range(len(A)):
+            a1, a2 = A[i], A[(i + 1) % len(A)]
+            for j in range(len(B)):
+                if _seg_hit(a1, a2, B[j], B[(j + 1) % len(B)]):
+                    return True
+        return _inside(A[0], B) or _inside(B[0], A)
+
+    def seg_hits_poly(p1, p2, poly):
+        for i in range(len(poly)):
+            if _seg_hit(p1, p2, poly[i], poly[(i + 1) % len(poly)]):
+                return True
+        return _inside(p1, poly) or _inside(p2, poly)
+
+    GRID = 30
+    bgrid = {}
+
+    def grid_add(poly):
+        xs = [p[0] for p in poly]
+        zs = [p[1] for p in poly]
+        for gx in range(int(min(xs) // GRID), int(max(xs) // GRID) + 1):
+            for gz in range(int(min(zs) // GRID), int(max(zs) // GRID) + 1):
+                bgrid.setdefault((gx, gz), []).append(poly)
+
+    def overlaps_any(poly):
+        xs = [p[0] for p in poly]
+        zs = [p[1] for p in poly]
+        seen = set()
+        for gx in range(int(min(xs) // GRID), int(max(xs) // GRID) + 1):
+            for gz in range(int(min(zs) // GRID), int(max(zs) // GRID) + 1):
+                for other in bgrid.get((gx, gz), ()):
+                    if id(other) in seen:
+                        continue
+                    seen.add(id(other))
+                    if polys_overlap(poly, other):
+                        return True
+        return False
+
+    for b in buildings:
+        grid_add(b["p"])
+
     # ---- 程序化补楼: 沿路网两侧生成低模建筑, 填补 OSM 覆盖缺口 ----
     real_cells = set()
     DEDUP = 18
@@ -147,12 +207,16 @@ def main():
     TOWN_Z = (-5200, -1200)
     INFILL_CLASSES = {"primary": 1, "secondary": 1, "tertiary": 1, "unclassified": 1,
                       "residential": 1, "living_street": 1, "pedestrian": 1, "service": 1}
+    # 临街建筑退线(米): 路面边缘到建筑立面的距离, 留给人行道+行道树
+    SETBACK = 4.0
+    PED_SETBACK = 2.5
     synth = 0
     for rd in roads:
         if rd["c"] not in INFILL_CLASSES or synth > 9000:
             continue
         pts = rd["p"]
         w = rd["w"]
+        setback = PED_SETBACK if rd["c"] == "pedestrian" else SETBACK
         acc = 0.0
         for i in range(1, len(pts)):
             x0, y0, z0 = pts[i - 1]
@@ -171,7 +235,7 @@ def main():
                 for side in (1, -1):
                     depth = rng.uniform(8, 12)
                     bw = rng.uniform(7, 13)
-                    off = w / 2 + 2 + depth / 2
+                    off = w / 2 + setback + depth / 2
                     cx = px + nx * off * side
                     cz = pz + nz * off * side
                     if not (TOWN_X[0] <= cx <= TOWN_X[1] and TOWN_Z[0] <= cz <= TOWN_Z[1]):
@@ -186,16 +250,12 @@ def main():
                         az = cz + dz * (bw / 2) * sx + nz * (depth / 2) * sz
                         corners.append((round(ax, 1), round(az, 1)))
                     # 剔除压在步行街上的补楼(否则街道被墙堵死, 玩家卡住)
-                    if ped_segments:
-                        bx0 = min(p[0] for p in corners); bx1 = max(p[0] for p in corners)
-                        bz0 = min(p[1] for p in corners); bz1 = max(p[1] for p in corners)
-                        hits = False
-                        for (x0, z0, x1, z1) in ped_segments:
-                            if max(bx0, min(x0, x1)) <= min(bx1, max(x0, x1)) and \
-                               max(bz0, min(z0, z1)) <= min(bz1, max(z0, z1)):
-                                hits = True; break
-                        if hits:
-                            continue
+                    if any(seg_hits_poly((sx0, sz0), (sx1, sz1), corners)
+                           for (sx0, sz0, sx1, sz1) in ped_segments):
+                        continue
+                    # 剔除与已有建筑重叠的补楼(共面墙会导致渲染时 z-fighting 闪烁)
+                    if overlaps_any(corners):
+                        continue
                     lon = LON0 + cx / (3600 * M_PER_SEC_LON)
                     lat = LAT0 - cz / (3600 * M_PER_SEC_LAT)
                     by = dem.at(lon, lat)
@@ -205,6 +265,7 @@ def main():
                     buildings.append({
                         "p": corners, "h": round(bh, 1), "y": round(by, 1), "c": "synth",
                     })
+                    grid_add(corners)
                     real_cells.add((int(cx) // DEDUP, int(cz) // DEDUP))
                     synth += 1
                 acc += step_s
@@ -275,7 +336,8 @@ def main():
         peaks.append({"x": round(x, 1), "z": round(z, 1), "name": name})
 
     out = {"buildings": buildings, "roads": roads, "waters": waters, "peaks": peaks,
-           "street": street, "ped": ped}
+           "street": street, "ped": ped,
+           "meta": {"setback": SETBACK, "pedSetback": PED_SETBACK}}
     dst = os.path.join(ROOT, "web", "world", "osm.json")
     json.dump(out, open(dst, "w"), ensure_ascii=False)
     print(f"buildings={len(buildings)} roads={len(roads)} waters={len(waters)} peaks={len(peaks)} -> {dst} ({os.path.getsize(dst)/1e6:.2f}MB)")
