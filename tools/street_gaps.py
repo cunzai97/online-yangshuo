@@ -11,6 +11,17 @@ a.add_argument('--top', type=int, default=10)
 a.add_argument('--show', default='西街,蟠桃路')
 o = a.parse_args()
 V = lambda q: q[len(q) - 1]
+segs = lambda w: list(zip(w, w[1:]))
+
+
+def sd(p, s):  # 端点到对方折线段垂距: 只看顶点会被发卡弯误接
+    (x1, y1), (x2, y2) = (s[0][0], V(s[0])), (s[1][0], V(s[1]))
+    dx, dy = x2 - x1, y2 - y1
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((p[0] - x1) * dx + (V(p) - y1) * dy) / L2))
+    return math.hypot(p[0] - (x1 + t * dx), V(p) - (y1 + t * dy))
+
+
 roads = json.load(open(o.osm))['roads'] or []
 
 groups = {}
@@ -32,10 +43,8 @@ for n, ways in groups.items():
         for j in range(i + 1, len(ways)):
             ei = [ways[i][0], ways[i][-1]]
             ej = [ways[j][0], ways[j][-1]]
-            hit = any(math.hypot(x[0] - y[0], V(x) - V(y)) <= o.join
-                      for x in ei for y in ej + ways[j]) or \
-                  any(math.hypot(x[0] - y[0], V(x) - V(y)) <= o.join
-                      for x in ej for y in ei + ways[i])
+            hit = any(sd(x, s) <= o.join for x in ei for s in segs(ways[j])) or \
+                  any(sd(x, s) <= o.join for x in ej for s in segs(ways[i]))
             if hit:
                 a1, b1 = find(i), find(j)
                 if a1 != b1:
