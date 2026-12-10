@@ -5,6 +5,9 @@ import { buildCity } from './js/city.js';
 import { buildRoads } from './js/roads.js';
 import { buildStreet } from './js/street.js';
 
+// 角度差折到 (-π, π], 用于朝向缓动走最短弧
+const wrapA = (a) => { a = (a + Math.PI) % (2 * Math.PI); return (a < 0 ? a + 2 * Math.PI : a) - Math.PI; };
+
 async function loadJSON(p) {
   const r = await fetch(p);
   if (!r.ok) throw new Error(p + ' ' + r.status);
@@ -263,15 +266,24 @@ async function main() {
   }
 
   // ================= 玩家 =================
+  // 速度按真实人标定: 路人 1.05–1.6 m/s, 玩家快走 2.4 / 跑 5.0 / 蹲行 1.0
+  const EYE_STAND = 1.62, EYE_CROUCH = 1.02;
+  const SPD_WALK = 2.4, SPD_RUN = 5.0, SPD_CROUCH = 1.0;
+  const GRAV = -16.5, JUMP_V = 4.3;
   let mode = 'walk';
   let px = 4120, pz = -3050, py = 0, yawW = -Math.PI / 2, pitchW = -0.05;
+  // 相机朝向向鼠标目标缓动, 转头有重量而不是 1:1 跟手
+  let viewYaw = yawW, viewPitch = pitchW;
+  let vy = 0, jumpOff = 0, onGround = true, eyeH = EYE_STAND, landDip = 0, fovCur = 68;
   let startYaw = 2.1, flyPitch = -0.15;
   const keys = {};
   const R_BODY = 0.38;
+  // 返回 true 表示被挡(全挡或沿墙滑), 用来把速度压下去避免贴墙嗡嗡抖
   const tryMove = (nx, nz) => {
-    if (!blocked(nx, nz, R_BODY)) { px = nx; pz = nz; return; }
-    if (!blocked(nx, pz, R_BODY)) { px = nx; return; }
-    if (!blocked(px, nz, R_BODY)) { pz = nz; }
+    if (!blocked(nx, nz, R_BODY)) { px = nx; pz = nz; return false; }
+    if (!blocked(nx, pz, R_BODY)) { px = nx; return true; }
+    if (!blocked(px, nz, R_BODY)) { pz = nz; return true; }
+    return true;
   };
   const streetAt = (x, z, maxR = 2) => {
     const cx = Math.floor(x / 40), cz = Math.floor(z / 40);
@@ -347,10 +359,16 @@ async function main() {
       mode = 'fly';
       camera.position.set(px, groundY(px, pz) + 130, pz);
       startYaw = yawW;
+      viewYaw = startYaw; viewPitch = flyPitch;
+      vy = 0; jumpOff = 0; onGround = true; landDip = 0;
+      fovCur = 68; camera.fov = 68; camera.updateProjectionMatrix();
     } else {
       mode = 'walk';
       px = camera.position.x; pz = camera.position.z;
       yawW = startYaw; pitchW = -0.1;
+      viewYaw = yawW; viewPitch = pitchW;
+      eyeH = EYE_STAND; vy = 0; jumpOff = 0; onGround = true;
+      py = roads.surfaceAt(px, pz) + EYE_STAND;
     }
   }
 
@@ -359,13 +377,14 @@ async function main() {
   const fwd = new THREE.Vector3(), right = new THREE.Vector3();
 
   function tick(now) {
-    const dt = Math.min((now - last) / 1000, 0.1);
+    // dt 必须钳到 [0, 0.1]: 启动首帧的 rAF 时间戳可能早于 performance.now(),
+    // 负 dt 会让 1-exp(-k*dt) 变成大负数, 速度/位置一步就发散到 1e8
+    const dt = Math.min(Math.max(now - last, 0) / 1000, 0.1);
     last = now;
 
     if (mode === 'walk') {
-      const run = keys.ShiftLeft || keys.ShiftRight ? 2.4 : 1;
-      const target = 4.6 * run;
-      speedCur = lerp(speedCur, target, 1 - Math.exp(-9 * dt));
+      const crouch = !!(keys.ControlLeft || keys.KeyC);
+      const run = !!(keys.ShiftLeft || keys.ShiftRight);
       let mx = 0, mz = 0;
       const fx = -Math.sin(yawW), fz = -Math.cos(yawW);
       const rx = -fz, rz = fx;
@@ -375,20 +394,45 @@ async function main() {
       if (keys.KeyD || keys.ArrowRight) { mx += rx; mz += rz; }
       const ml = Math.hypot(mx, mz);
       const moving = ml > 0;
+      // 松键时目标必须是 0: 曾经无条件 lerp 到 walk 速度, 与减速互相打架,
+      // 平衡点 0.49 m/s —— 松手后角色永远停不下来
+      const target = moving ? (crouch ? SPD_CROUCH : run ? SPD_RUN : SPD_WALK) : 0;
+      speedCur = lerp(speedCur, target, 1 - Math.exp((moving ? -9 : -12) * dt));
       if (moving) {
         const step = speedCur * dt;
-        tryMove(px + mx / ml * step, pz + mz / ml * step);
+        if (tryMove(px + mx / ml * step, pz + mz / ml * step)) speedCur *= 1 - Math.min(0.6, 7 * dt);
         walkPhase += step * 2.4;
-      } else {
-        speedCur = lerp(speedCur, 0, 1 - Math.exp(-12 * dt));
       }
-      const bob = moving ? Math.abs(Math.sin(walkPhase)) * 0.055 * Math.min(1, speedCur / 4) : 0;
-      const sway = moving ? Math.sin(walkPhase) * 0.012 : 0;
-      const gy = roads.surfaceAt(px, pz) + 1.62 + bob;
-      py = lerp(py, gy, 1 - Math.exp(-14 * dt));
+      if (keys.Space && onGround && !crouch) { vy = JUMP_V; onGround = false; }
+      if (!onGround) {
+        vy += GRAV * dt;
+        jumpOff += vy * dt;
+        if (jumpOff <= 0) {
+          jumpOff = 0; onGround = true;
+          landDip = Math.min(0.11, -vy * 0.016);
+          vy = 0;
+        }
+      }
+      eyeH = lerp(eyeH, crouch ? EYE_CROUCH : EYE_STAND, 1 - Math.exp(-12 * dt));
+      landDip = lerp(landDip, 0, 1 - Math.exp(-9 * dt));
+      const sf = Math.min(1, speedCur / SPD_WALK);
+      const bob = moving && onGround ? Math.abs(Math.sin(walkPhase)) * 0.05 * sf : 0;
+      const sway = moving && onGround ? Math.sin(walkPhase) * 0.012 * sf : 0;
+      const gy = roads.surfaceAt(px, pz) + eyeH + jumpOff + bob - landDip;
+      py = onGround ? lerp(py, gy, 1 - Math.exp(-14 * dt)) : gy;
       camera.position.set(px + rx * sway, py, pz + rz * sway);
+      viewYaw += wrapA(yawW - viewYaw) * (1 - Math.exp(-16 * dt));
+      viewPitch += (pitchW - viewPitch) * (1 - Math.exp(-16 * dt));
+      const bt = now * 0.001;
+      const idle = 1 - Math.min(1, speedCur / 0.5);
       camera.rotation.order = 'YXZ';
-      camera.rotation.set(pitchW + (moving ? Math.sin(walkPhase * 2) * 0.006 : 0), yawW, sway * 0.5);
+      camera.rotation.set(
+        viewPitch + Math.sin(walkPhase * 2) * 0.006 + Math.sin(bt * 1.5) * 0.0022 * idle,
+        viewYaw + Math.sin(bt * 1.05) * 0.0016 * idle,
+        sway * 0.5);
+      const fovT = 68 + 6 * Math.min(1, Math.max(0, (speedCur - SPD_WALK) / (SPD_RUN - SPD_WALK))) - (crouch ? 2 : 0);
+      fovCur = lerp(fovCur, fovT, 1 - Math.exp(-5 * dt));
+      if (Math.abs(camera.fov - fovCur) > 0.01) { camera.fov = fovCur; camera.updateProjectionMatrix(); }
     } else {
       const speed = (keys.ShiftLeft || keys.ShiftRight ? 800 : 220) * dt;
       fwd.set(-Math.sin(startYaw), 0, -Math.cos(startYaw));
@@ -419,10 +463,11 @@ async function main() {
 
   setMode(params.get('mode') || 'dusk');
   if (mode === 'walk') {
-    py = roads.surfaceAt(px, pz) + 1.62;
+    py = roads.surfaceAt(px, pz) + EYE_STAND;
     camera.position.set(px, py, pz);
     camera.rotation.order = 'YXZ';
     camera.rotation.set(pitchW, yawW, 0);
+    viewYaw = yawW; viewPitch = pitchW;
   } else {
     camera.rotation.order = 'YXZ';
     camera.rotation.set(flyPitch, startYaw, 0);
