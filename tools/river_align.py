@@ -25,7 +25,7 @@ def P(x, zz):
     lat = lat0 + (-zz) / MPS
     n = 2 ** z
     s = math.sin(math.radians(lat))
-    return ((lon + 180) / 360 * n - ox) * 256, (0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi) - oy) * 256
+    return ((lon + 180) / 360 * n - ox) * 256, ((0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)) * n - oy) * 256
 
 
 px = img.load()
