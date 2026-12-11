@@ -489,7 +489,8 @@ def main():
     ROADS = {  # class -> 宽度(m), 层级(渲染顺序/颜色)
         "motorway": (14, 0), "trunk": (12, 0), "primary": (10, 1),
         "secondary": (8, 1), "tertiary": (7, 2), "unclassified": (5.5, 2),
-        "residential": (5, 3), "living_street": (4.5, 3), "pedestrian": (5, 2),
+        # 步行街实测宽 6-8m(见 refs 四宫格左上/右上: 两人并走还能错车), 原来 5m 太窄
+        "residential": (5, 3), "living_street": (4.5, 3), "pedestrian": (6.5, 2),
         "service": (3.5, 4), "track": (3, 4), "path": (1.8, 5),
         "footway": (1.8, 5), "steps": (1.8, 5), "cycleway": (2, 5),
         # 匝道/连接道: 之前不在表里, 7 条 way 被整条丢掉, 路口就不连通
@@ -511,6 +512,149 @@ def main():
             y = dem.at(p["lon"], p["lat"])
             pts.append((round(x, 1), round(y, 1), round(z, 1)))
         roads.append({"c": cls, "w": w, "t": tier, "n": e.get("tags", {}).get("name"), "p": pts})
+
+    # ================= 地段分区 =================
+    # 阳朔县城的实景规律(refs/ys_f32*.jpeg 西街牌坊夜景 + refs/ys_cede*.jpg 四宫格):
+    #   步行街/老街段  -> 1-3 层 6-11m, 青瓦双坡顶 + 马头墙山墙, 竖招 + 檐下成串红灯笼
+    #   老城一般街巷   -> 客栈/民宿 2-4 层, 上限 12-14m
+    #   县城主干道     -> 4-6 层 14-18m, 平顶女儿墙为主
+    #   城外           -> 1-2 层
+    # 本区 OSM 只有 4 条 building:levels、0 条 height, 所以绝大多数楼高是估的 ——
+    # 估出来的任何一栋都不得越过 18m: 超过 18m 必须有 height/building:levels 标签作依据。
+    TOWN_X = (3200, 6800)   # 县城核心区范围(米)
+    TOWN_Z = (-5200, -1200)
+    CORE = (3900, -3700)    # 城区密度中心
+    PED_NAMES = ("西街", "县前街")
+    # 干道: 按 highway 等级 + 阳朔实际主干道名(漓江路/蟠桃路/城中路一类)判定
+    ARTERY = {"primary", "secondary", "trunk",
+              "primary_link", "secondary_link", "trunk_link"}
+    ARTERY_NAMES = ("漓江路", "蟠桃路", "城中路", "石马路", "抗战路", "观莲路", "滨江路",
+                    "凤鸣南路", "将军路", "龙岳路", "桂花路", "朝霞路", "东陵路", "画山路",
+                    "城西路", "山水大道", "荆凤路", "兰花路", "兰溪路", "遇龙河路")
+    Z_RURAL, Z_OLD, Z_MAIN, Z_PED = 0, 1, 2, 3
+    ZNAME = ("rural", "old", "main", "ped")
+    PED_BAND = 30.0        # 步行街中心线两侧各 30m 内算老街段(街宽 6.5m + 一排铺面进深)
+    MAIN_BAND = 22.0       # 主干道两侧 22m 内
+    ZCELL = 10.0
+    zr = {}
+
+    def _stamp(segs, rad, zid):
+        """把线段两侧 rad 米内的栅格标成 zid(只往高标, 所以后标 ped 会盖住 main)"""
+        for (ax, az, bx, bz) in segs:
+            x0, x1 = sorted((ax, bx))
+            z0, z1 = sorted((az, bz))
+            for ci in range(int((x0 - rad) // ZCELL), int((x1 + rad) // ZCELL) + 1):
+                for cj in range(int((z0 - rad) // ZCELL), int((z1 + rad) // ZCELL) + 1):
+                    cx, cz = ci * ZCELL + ZCELL / 2, cj * ZCELL + ZCELL / 2
+                    ddx, ddz = bx - ax, bz - az
+                    l2 = ddx * ddx + ddz * ddz or 1.0
+                    t = max(0.0, min(1.0, ((cx - ax) * ddx + (cz - az) * ddz) / l2))
+                    if math.hypot(ax + ddx * t - cx, az + ddz * t - cz) <= rad:
+                        if zr.get((ci, cj), 0) < zid:
+                            zr[(ci, cj)] = zid
+
+    def segs_of(pred):
+        out = []
+        for rd in roads:
+            if not pred(rd):
+                continue
+            for k in range(1, len(rd["p"])):
+                out.append((rd["p"][k - 1][0], rd["p"][k - 1][2], rd["p"][k][0], rd["p"][k][2]))
+        return out
+
+    ped_segs = segs_of(lambda rd: rd["c"] == "pedestrian" or rd["n"] in PED_NAMES)
+    main_segs = segs_of(lambda rd: rd["c"] in ARTERY or bool(rd["n"]) and rd["n"].startswith(ARTERY_NAMES))
+    _stamp(main_segs, MAIN_BAND, Z_MAIN)
+    _stamp(ped_segs, PED_BAND, Z_PED)
+
+    def zone_at(x, z):
+        if not (TOWN_X[0] <= x <= TOWN_X[1] and TOWN_Z[0] <= z <= TOWN_Z[1]):
+            return Z_RURAL
+        zid = zr.get((int(x // ZCELL), int(z // ZCELL)))
+        if zid:
+            return zid
+        # 县城框内但离核心 2.2km 以外的是城边村落, 不算老城街巷
+        if math.hypot(x - CORE[0], z - CORE[1]) > 2200:
+            return Z_RURAL
+        return Z_OLD
+
+    FLOORH = 3.2          # 与前端 city.js/textures.js 的 FLOORH 同一个数
+    SHOPH = 3.6           # 底层商铺带高, 同上
+    HMAX = 18.0           # 无标签楼的上限: 阳朔县城没有高楼
+    FLOORS = {            # 层数表(总层数, 含底层铺面)
+        Z_PED: (1, 2, 2, 3, 3),
+        Z_OLD: (2, 3, 3, 4, 4),
+        Z_MAIN: (4, 4, 5, 5, 6),
+        Z_RURAL: (1, 1, 2, 2, 3),
+    }
+    HCAP = {Z_PED: 11.0, Z_OLD: 14.0, Z_MAIN: 18.0, Z_RURAL: 10.0}
+
+    def est_h(floors, shop, zid):
+        """反推前端会真正渲染出的檐口高度: 底层商铺带 SHOPH + 上部整层 FLOORH。
+        前端 floors = round((h-SHOPH)/FLOORH), 照这个式子给 h 就不会"估 3 层渲染成 4 层"。"""
+        h = (SHOPH + (floors - 1) * FLOORH) if shop else floors * FLOORH
+        return round(min(h, HCAP[zid], HMAX), 1)
+
+    # 屋顶形式: 0=平顶女儿墙 1=双坡青瓦 2=四坡青瓦。坡顶是阳朔老街的主形态,
+    # 只有干道段的 4-6 层楼才以平顶为主(实景: 仿古街黛瓦坡顶+阶梯山墙)。
+    ROOF_W = {Z_PED: (0.60, 0.18, 0.22), Z_OLD: (0.46, 0.18, 0.36),
+              Z_MAIN: (0.20, 0.10, 0.70), Z_RURAL: (0.64, 0.20, 0.16)}
+    ROOF_AREA = {Z_PED: 900.0, Z_OLD: 900.0, Z_MAIN: 600.0, Z_RURAL: 1600.0}
+    MW_PROB = {Z_PED: 0.60, Z_OLD: 0.35, Z_MAIN: 0.06, Z_RURAL: 0.12}
+
+    def poly_area(pts):
+        a = 0.0
+        for i in range(len(pts)):
+            ax, az = pts[i]
+            bx, bz = pts[(i + 1) % len(pts)]
+            a += ax * bz - bx * az
+        return abs(a) / 2
+
+    def rect_quad(pts):
+        """前端的双坡/四坡屋顶几何是按矩形外轮廓生成的, 非矩形多边形不能上坡顶"""
+        if len(pts) != 4:
+            return False
+        def ed(i):
+            ax, az = pts[i]
+            bx, bz = pts[(i + 1) % 4]
+            l = math.hypot(bx - ax, bz - az) or 1.0
+            return ((bx - ax) / l, (bz - az) / l, l)
+        e0, e1, e2, e3 = ed(0), ed(1), ed(2), ed(3)
+        return (abs(e0[0] * e2[0] + e0[1] * e2[1]) > 0.97
+                and abs(e1[0] * e3[0] + e1[1] * e3[1]) > 0.97
+                and abs(e0[0] * e1[0] + e0[1] * e1[1]) < 0.18)
+
+    def roof_of(pts, zid, rnd, shape=None):
+        """-> (rf, mw): 屋顶形式与是否做马头墙阶梯山墙。roof:shape 标签优先于地段规则。"""
+        if shape in ("flat", "dome", "pyramid"):
+            return 0, 0
+        if not rect_quad(pts) or poly_area(pts) > ROOF_AREA[zid]:
+            return 0, 0
+        if shape == "hipped":
+            rf = 2
+        elif shape in ("gabled", "gable"):
+            rf = 1
+        else:
+            g, hp, fl = ROOF_W[zid]
+            r = rnd()
+            rf = 1 if r < g else (2 if r < g + hp else 0)
+        mw = 1 if rf == 1 and rnd() < MW_PROB[zid] else 0
+        return rf, mw
+
+    # 底层商铺: 临步行街/等级路的路侧楼才开门头(原来 40m 格 + 3x3 邻域, 满城都是商铺)
+    SHOP_CLASSES = {"primary", "secondary", "tertiary", "living_street", "pedestrian",
+                    "unclassified", "residential"}
+    shop_pts = {}
+    for rd in roads:
+        if rd["c"] not in SHOP_CLASSES:
+            continue
+        for p in rd["p"]:
+            shop_pts[(int(p[0]) // 30, int(p[2]) // 30)] = True
+
+    def near_shop(x, z):
+        gx, gz = int(x) // 30, int(z) // 30
+        return any(((gx + dx, gz + dz) in shop_pts)
+                   for dx in (-1, 0, 1) for dz in (-1, 0, 1))
 
     ter = Terrain()
     rivers, river_drop = build_rivers(ter, src)
@@ -554,24 +698,26 @@ def main():
         return len(ys) >= len(pts)
 
     def bheight(tags):
-        """返回 (高度, 是否来自标签)。height / building:levels 是 OSM 里仅有的高度依据,
-        本区只有 0 条 height、4 条 building:levels —— 其余只能按地段估层数。"""
+        """返回 (高度, 是否来自标签)。height / building:levels 是本区仅有的高度依据 ——
+        实测 merged.json 里只有 4 条 building:levels(5/4/3/1 层)、0 条 height。
+        有标签的按标签给(可以越过 18m, 这是唯一允许越过的情形), 没标签的走地段层数表。"""
         h = tags.get("height")
         if h:
             try:
-                return min(float(str(h).replace("m", "")), 300), 1
+                return min(float(str(h).replace("m", "")), 120.0), 1
             except ValueError:
                 pass
         lv = tags.get("building:levels")
         if lv:
             try:
-                return min(float(lv) * 3.0 + 1, 300), 1
+                return round(min(float(lv) * FLOORH + 0.8, 120.0), 1), 1
             except ValueError:
                 pass
         return None, 0
 
     buildings = []
     in_river = 0
+    zcnt = [0, 0, 0, 0]
     for e in src["buildings"]:
         g = e.get("geometry", [])
         if len(g) < 4:
@@ -586,16 +732,23 @@ def main():
             in_river += 1
             continue
         tags = e.get("tags", {})
+        cx = sum(p[0] for p in pts) / len(pts)
+        cz = sum(p[1] for p in pts) / len(pts)
+        zid = zone_at(cx, cz)
+        zcnt[zid] += 1
+        shop = 1 if near_shop(cx, cz) else 0
         h, hl = bheight(tags)
+        rf, mw = roof_of(pts, zid, rng2.random, tags.get("roof:shape"))
         if h is None:
             if tags.get("building") in ("garage", "shed", "roof"):
-                h = 3.6
+                h, rf, mw = 3.6, (rf or 1), 0     # 棚屋: 单层小青瓦顶
             else:
-                cx = sum(p[0] for p in pts) / len(pts)
-                cz = sum(p[1] for p in pts) / len(pts)
-                in_town = 3000 <= cx <= 6800 and -5200 <= cz <= -1000
-                floors = rng2.choice([2, 2, 3, 3, 4, 4, 5, 6]) if in_town else rng2.choice([1, 1, 2, 2, 3])
-                h = 4.2 + (floors - 1) * 3.1
+                floors = rng2.choice(FLOORS[zid])
+                if shop and floors < 2 and zid != Z_RURAL:
+                    floors = 2                    # 老街一层铺面也得有上面那层阁楼才到 6.8m
+                h = est_h(floors, shop, zid)
+        elif rf and h > 14:
+            rf, mw = 0, 0                         # 带标签的较高楼走平顶女儿墙
         ys = [dem.at(pg["lon"], pg["lat"]) for pg in g]
         y = min(ys)
         b = {
@@ -603,7 +756,13 @@ def main():
             "h": round(h, 1),
             "y": round(y, 1),
             "c": tags.get("building") or "yes",
+            "z": zid,
+            "rf": rf,
         }
+        if mw:
+            b["mw"] = 1
+        if shop:
+            b["shop"] = 1
         if tags.get("name"):
             b["n"] = tags["name"]          # 楼名(县政府/酒店/学校…), 前端忽略不报错
         if hl:
@@ -681,20 +840,14 @@ def main():
                 real_cells.add((cx, cz))
     CORE = (3900, -3700)  # 城区密度中心
     # 步行街线段(补楼不能压上去)
-    ped_segments = []
-    for _rd in roads:
-        if _rd["n"] in ("西街", "县前街") or _rd["c"] == "pedestrian":
-            for _k in range(1, len(_rd["p"])):
-                ped_segments.append((_rd["p"][_k - 1][0], _rd["p"][_k - 1][2],
-                                     _rd["p"][_k][0], _rd["p"][_k][2]))
-    TOWN_X = (3200, 6800)   # 县城核心区范围(米)
-    TOWN_Z = (-5200, -1200)
+    ped_segments = ped_segs
     INFILL_CLASSES = {"primary": 1, "secondary": 1, "tertiary": 1, "unclassified": 1,
                       "residential": 1, "living_street": 1, "pedestrian": 1, "service": 1}
     # 临街建筑退线(米): 路面边缘到建筑立面的距离, 留给人行道+行道树
     SETBACK = 4.0
     PED_SETBACK = 2.5
     synth = 0
+    scnt = [0, 0, 0, 0]
     for rd in roads:
         if rd["c"] not in INFILL_CLASSES or synth > 9000:
             continue
@@ -711,14 +864,21 @@ def main():
             dx, dz = (x1 - x0) / seg, (z1 - z0) / seg
             nx, nz = -dz, dx
             midx, midz = (x0 + x1) / 2, (z0 + z1) / 2
-            dc = math.hypot(midx - CORE[0], midz - CORE[1])
-            step_s = 14.0 if dc < 1500 else 22.0
-            keep = 0.8 if dc < 1500 else 0.5
+            zm = zone_at(midx, midz)
+            # 老街段要"连续一排铺面"才像样: 间距小、保留率高、开间窄进深浅(6-8m 街尺度)
+            if zm == Z_PED:
+                step_s, keep, wmin, wmax, dmin, dmax = 11.0, 0.92, 6.0, 11.0, 7.0, 10.0
+            elif zm == Z_MAIN:
+                step_s, keep, wmin, wmax, dmin, dmax = 18.0, 0.7, 9.0, 15.0, 9.0, 13.0
+            elif zm == Z_OLD:
+                step_s, keep, wmin, wmax, dmin, dmax = 15.0, 0.78, 7.0, 13.0, 8.0, 12.0
+            else:
+                step_s, keep, wmin, wmax, dmin, dmax = 22.0, 0.5, 7.0, 12.0, 8.0, 12.0
             while acc < seg:
                 px, pz = x0 + dx * acc, z0 + dz * acc
                 for side in (1, -1):
-                    depth = rng.uniform(8, 12)
-                    bw = rng.uniform(7, 13)
+                    depth = rng.uniform(dmin, dmax)
+                    bw = rng.uniform(wmin, wmax)
                     off = w / 2 + setback + depth / 2
                     cx = px + nx * off * side
                     cz = pz + nz * off * side
@@ -746,17 +906,29 @@ def main():
                     lon = LON0 + cx / (3600 * M_PER_SEC_LON)
                     lat = LAT0 - cz / (3600 * M_PER_SEC_LAT)
                     by = dem.at(lon, lat)
-                    dist_c = math.hypot(cx - CORE[0], cz - CORE[1]) / 2000
-                    floors = rng.choice([2, 3, 3, 4, 4, 5, 6, 7]) if dist_c < 0.8 else rng.choice([1, 2, 2, 3, 3, 4])
-                    bh = 4.2 + (floors - 1) * 3.1
+                    # 层数/屋顶/竖招全部由地段决定 —— 补楼最要紧的是别造出高楼大厦
+                    zid = zone_at(cx, cz)
+                    scnt[zid] += 1
+                    sshop = 1 if near_shop(cx, cz) else 0
+                    floors = rng.choice(FLOORS[zid])
+                    if sshop and floors < 2 and zid != Z_RURAL:
+                        floors = 2
+                    bh = est_h(floors, sshop, zid)
+                    rf, mw = roof_of(corners, zid, rng.random)
                     buildings.append({
                         "p": corners, "h": round(bh, 1), "y": round(by, 1), "c": "synth",
+                        "z": zid, "rf": rf,
                     })
+                    if mw:
+                        buildings[-1]["mw"] = 1
+                    if sshop:
+                        buildings[-1]["shop"] = 1
                     grid_add(corners)
                     real_cells.add((int(cx) // DEDUP, int(cz) // DEDUP))
                     synth += 1
                 acc += step_s
-    print("synthetic buildings:", synth)
+    print("synthetic buildings:", synth, "按地段:",
+          ", ".join("%s=%d" % (ZNAME[k], scnt[k]) for k in range(4)))
 
     waters = []
     dup_river = 0
@@ -798,22 +970,8 @@ def main():
     print("waters: 河带取代 %d, 对齐河面 %d, 水面被埋而抬高 %d, 开口环剔除 %d"
           % (dup_river, snapped, lifted, open_ring))
 
-    # ---- 商铺标记: 临主干道/步行街的楼底层开商铺 ----
-    MAIN = {"primary", "secondary", "tertiary", "living_street", "pedestrian", "unclassified"}
-    road_pts = {}
-    for rd in roads:
-        if rd["c"] not in MAIN:
-            continue
-        for p in rd["p"]:
-            road_pts[(int(p[0]) // 40, int(p[2]) // 40)] = True
-    for b in buildings:
-        cx = sum(p[0] for p in b["p"]) / len(b["p"])
-        cz = sum(p[1] for p in b["p"]) / len(b["p"])
-        gx, gz = int(cx) // 40, int(cz) // 40
-        near = any(((gx + dx, gz + dz) in road_pts)
-                   for dx in (-1, 0, 1) for dz in (-1, 0, 1))
-        if near:
-            b["shop"] = 1
+    # ---- 商铺标记已在上面的地段分区里一次算好(near_shop), 不再二次覆盖:
+    #      原来这里用 40m 格 + 3x3 邻域, 判定半径实际近 85m, 满城都成了商铺 ----
 
     # ---- 路名网格 (步行时显示当前所在街道) ----
     PRIORITY = {"primary": 0, "secondary": 1, "tertiary": 2, "unclassified": 3,
@@ -838,7 +996,6 @@ def main():
     # OSM 把西街画成两条命名 way, 中间靠一段没有 name 的 highway=pedestrian 连接段接上:
     # 只按名字取, 西街就在蟠桃路口断成两截(实测两条命名 way 端点相距 63.8m)。
     # 这里把命名步行街 way 与城区内无名 pedestrian 连接段按端点距离接成连续折线。
-    PED_NAMES = ("西街", "县前街")
     PED_JOIN = 20.0
 
     def _pd(pts):
@@ -938,13 +1095,94 @@ def main():
         pois.append({"x": round(x, 1), "z": round(z, 1), "c": cat, "k": t[cat],
                      "n": t.get("name") or t.get("name:en")})
 
+    # ---- 地标: 阳朔特有的东西上游 OSM 里没有, 只能按数据参数化摆放(不是手模单体模型) ----
+    # 1) 石桥上的六角攒尖凉亭/风雨亭: 步行街/主街 与 河中心线 的交点(双月桥一类, 见四宫格右下)
+    # 2) 山顶塔: 城区附近地势最高的喀斯特峰顶(见四宫格左下: 漓江边峰顶那座塔)
+    # 西街西入口的三间牌楼已有资产 web/models/xijie_paifang.glb, 由 web/world/content.json 摆放。
+    def _cross(p1, p2, p3, p4):
+        d1 = (p2[0] - p1[0], p2[1] - p1[1])
+        d2 = (p4[0] - p3[0], p4[1] - p3[1])
+        den = d1[0] * d2[1] - d1[1] * d2[0]
+        if abs(den) < 1e-9:
+            return None
+        t = ((p3[0] - p1[0]) * d2[1] - (p3[1] - p1[1]) * d2[0]) / den
+        u = ((p3[0] - p1[0]) * d1[1] - (p3[1] - p1[1]) * d1[0]) / den
+        if -1e-6 <= t <= 1 and -1e-6 <= u <= 1:
+            return (p1[0] + d1[0] * t, p1[1] + d1[1] * t)
+        return None
+
+    XJ_MID = (4020.0, -3070.0)      # 西街中点一带
+    BRIDGE_ROADS = ("pedestrian", "primary", "secondary", "tertiary", "unclassified",
+                    "living_street", "residential")
+    cross = []
+    for rd in roads:
+        if rd["c"] not in BRIDGE_ROADS:
+            continue
+        for k in range(1, len(rd["p"])):
+            a = (rd["p"][k - 1][0], rd["p"][k - 1][2])
+            b = (rd["p"][k][0], rd["p"][k][2])
+            for rv in rivers_out:
+                C = rv["C"]
+                if rv["w"] > 70:                       # 太宽的河不做石桥凉亭(漓江主航道)
+                    continue
+                for j in range(1, len(C)):
+                    q = _cross(a, b, (C[j - 1][0], C[j - 1][1]), (C[j][0], C[j][1]))
+                    if not q:
+                        continue
+                    d = math.hypot(q[0] - XJ_MID[0], q[1] - XJ_MID[1])
+                    if d > 2500:
+                        continue
+                    cross.append((d, q[0], q[1], rd["n"] or rd["c"], rv["n"],
+                                  (C[j - 1][2] + C[j][2]) / 2, rv["w"]))
+    cross.sort()
+    marks = []
+    for (d, qx, qz, rn2, riv, wy, rw) in cross:
+        if any(math.hypot(qx - m["x"], qz - m["z"]) < 200 for m in marks):
+            continue
+        marks.append({
+            "kind": "pavilion", "x": round(qx, 1), "z": round(qz, 1),
+            "r": 5.4,                                  # 六角亭半径(m)
+            "span": round(min(rw, 60.0) + 10.0, 1),    # 石桥跨河长度
+            "wid": round(max(5.0, min(rw, 60.0) * 0.16 + 3.4), 1),
+            "wy": round(wy, 1), "y": round(ter.at(qx, qz), 1),
+            "road": rn2, "river": riv,
+        })
+        if len(marks) >= 3:
+            break
+
+    top = None
+    for p in peaks:
+        dd = math.hypot(p["x"] - CORE[0], p["z"] - CORE[1])
+        if dd > 2600:
+            continue
+        py = ter.at(p["x"], p["z"])
+        if py < 120:                                   # 喀斯特峰起脚就算高
+            continue
+        if top is None or py > top[0]:
+            top = (py, p)
+    if top:
+        marks.append({"kind": "pagoda", "x": round(top[1]["x"], 1), "z": round(top[1]["z"], 1),
+                      "y": round(top[0], 1), "tiers": 5, "h": 16.5,
+                      "name": top[1]["name"] or "山顶塔"})
+
     out = {"buildings": buildings, "roads": roads, "waters": waters, "peaks": peaks,
            "street": street, "ped": ped, "rivers": rivers_out, "waterMask": water_mask,
-           "pois": pois, "meta": {"setback": SETBACK, "pedSetback": PED_SETBACK}}
+           "pois": pois, "landmarks": marks,
+           "meta": {"setback": SETBACK, "pedSetback": PED_SETBACK, "floorH": FLOORH,
+                    "shopH": SHOPH, "hmax": HMAX, "zones": ZNAME}}
     dst = os.path.join(ROOT, "web", "world", "osm.json")
     json.dump(out, open(dst, "w"), ensure_ascii=False)
     tsize = ter.save()
     print("补楼剔除河道内 %d 栋; 路面落在水带里的 %d 条(前端用 h0 铺成桥/堤)" % (in_river, road_wet))
+    print("真实建筑按地段:", ", ".join("%s=%d" % (ZNAME[k], zcnt[k]) for k in range(4)))
+    _rf = [0, 0, 0]
+    for b in buildings:
+        _rf[b.get("rf", 0)] += 1
+    print("屋顶: 平顶 %d / 双坡 %d / 四坡 %d (马头墙 %d), 坡顶占比 %.1f%%"
+          % (_rf[0], _rf[1], _rf[2], sum(1 for b in buildings if b.get("mw")),
+             100.0 * (_rf[1] + _rf[2]) / len(buildings)))
+    print("地标:", ", ".join("%s@%s(%s)" % (m["kind"], m.get("name") or m.get("road") or m.get("river"),
+                                            "%g,%g" % (m["x"], m["z"])) for m in marks) or "无")
     print(f"terrain: 河床下切 {len(wet)} 格 -> {tsize/1e6:.2f}MB")
     print(f"buildings={len(buildings)} roads={len(roads)} waters={len(waters)} rivers={len(rivers_out)} peaks={len(peaks)} pois={len(pois)} street={len(street)} -> {dst} ({os.path.getsize(dst)/1e6:.2f}MB)")
 
