@@ -29,6 +29,7 @@ RIVER_W_DEF = 10
 BED_DEPTH = 2.2        # 水面到河床的深度(m)
 CUT_MAX = 25.0         # 河段两岸比水面高出这么多米就放弃渲染(中心线穿峰顶)
 RING_W = (0.55, 0.22)  # 河岸过渡圈权重: 外扩 1 格 / 2 格
+MITER_CAP = 12.0       # miter 在急弯处最多额外外推这么多米: 宽带急弯不封顶会甩出几百米的假河岸
 MASK_CELL = 48         # 前端"此处是水"遮罩的格子边长(m)
 
 
@@ -186,14 +187,31 @@ def station_normal(cl, i):
     return nx, nz, min(3.0, 1.0 / cos_half)
 
 
+def station_hw(hw, i):
+    """第 i 站的 (左半宽, 右半宽)。
+
+    接三种写法: 标量(全程等宽)、逐站标量列表、逐站 (左,右) 对列表。
+    真实水面多边形常常偏在中心线一侧(OSM 的河道中心线不是中线轴), 左右分开算
+    才不会一岸甩出水面、另一岸留出一片干地。
+    """
+    h = hw[i] if isinstance(hw, list) else hw
+    return h if isinstance(h, tuple) else (h, h)
+
+
+def miter_off(m, hw):
+    """miter 外推系数封顶: 窄溪(半宽 5m)要 m=3 才不断, 百米宽的河在急弯 m=3 就甩出三百米。"""
+    return min(m, 1.0 + MITER_CAP / max(hw, 1.0))
+
+
 def ribbon(cl, hw):
     """中心线 -> 左右岸折线(等长, 一一对应)"""
     L, R = [], []
     for i in range(len(cl)):
         x, z = cl[i]
+        hl, hr = station_hw(hw, i)
         nx, nz, m = station_normal(cl, i)
-        L.append((x + nx * hw * m, z + nz * hw * m))
-        R.append((x - nx * hw * m, z - nz * hw * m))
+        L.append((x + nx * hl * miter_off(m, hl), z + nz * hl * miter_off(m, hl)))
+        R.append((x - nx * hr * miter_off(m, hr), z - nz * hr * miter_off(m, hr)))
     return L, R
 
 
@@ -209,9 +227,10 @@ def water_line(cl, ter, hw):
     ch, lo = [], []
     for i in range(len(cl)):
         x, z = cl[i]
+        hl, hr = station_hw(hw, i)
         nx, nz, _ = station_normal(cl, i)
         vals = sorted(ter.at(x + nx * o, z + nz * o)
-                      for o in (-hw, -hw * 0.7, -hw * 0.35, 0, hw * 0.35, hw * 0.7, hw))
+                      for o in (-hl, -hl * 0.7, -hl * 0.35, 0, hr * 0.35, hr * 0.7, hr))
         ch.append(vals[3])   # 中位数
         lo.append(vals[0])   # 横切最低地形
     n = len(ch)
@@ -240,7 +259,7 @@ def water_line(cl, ter, hw):
     return y, ok
 
 
-def split_runs(cl, y, ok, min_st=3):
+def split_runs(cl, y, ok, hw=None, min_st=3):
     """按可渲染标记把中心线切成若干连续段(每段至少 min_st 站, 免得留碎渣)"""
     runs, cur = [], []
     for i in range(len(cl)):
@@ -252,7 +271,8 @@ def split_runs(cl, y, ok, min_st=3):
             cur = []
     if len(cur) >= min_st:
         runs.append(cur)
-    return [([(cl[i][0], cl[i][1]) for i in r], [y[i] for i in r]) for r in runs]
+    return [([(cl[i][0], cl[i][1]) for i in r], [y[i] for i in r],
+             ([station_hw(hw, i) for i in r] if hw is not None else None)) for r in runs]
 
 
 def _pt_in_poly(pt, poly):
@@ -275,6 +295,26 @@ def _poly_area(poly):
     return abs(s) / 2
 
 
+def _ray_poly_hit(poly, x, z, dx, dz, tmax):
+    """从 (x,z) 沿 (dx,dz) 到多边形边界的第一个交点距离; 打不到返回 None。"""
+    t = None
+    for i in range(len(poly)):
+        x1, z1 = poly[i]
+        x2, z2 = poly[(i + 1) % len(poly)]
+        ex, ez = x2 - x1, z2 - z1
+        den = dx * ez - dz * ex
+        if abs(den) < 1e-9:
+            continue
+        px, pz = x1 - x, z1 - z
+        s = (px * dz - pz * dx) / den        # 交点在边上的位置
+        if s < 0 or s > 1:
+            continue
+        tt = (px * ez - pz * ex) / den       # 沿射线的距离
+        if 0.5 < tt <= tmax and (t is None or tt < t):
+            t = tt
+    return t
+
+
 def build_rivers(ter, src):
     """OSM 中心线 -> 水面带。
 
@@ -283,12 +323,17 @@ def build_rivers(ter, src):
     返回 (rivers, 被河带取代的水多边形下标集合)。
     """
     segs = []
-    if os.path.exists(RIVERS_RAW):
-        for e in json.load(open(RIVERS_RAW))["elements"]:
+    # 中心线来源: raw/merged.json 的 rivers (当前全量: river/stream/canal + 漓江关系里
+    # 没标签的成员 way), 兼容旧版单独的 raw/rivers.json
+    src_riv = src.get("rivers")
+    if src_riv is None and os.path.exists(RIVERS_RAW):
+        src_riv = json.load(open(RIVERS_RAW))["elements"]
+    if src_riv:
+        for e in src_riv:
             if e.get("type") != "way" or not e.get("geometry"):
                 continue
             tags = e.get("tags", {})
-            if tags.get("waterway") not in ("river", "stream", "canal"):
+            if tags.get("waterway") not in ("river", "stream", "canal", "drain"):
                 continue
             nm = tags.get("name") or ""
             try:
@@ -298,9 +343,9 @@ def build_rivers(ter, src):
             if hw <= 0:
                 hw = RIVER_W.get(nm, RIVER_W_DEF) / 2
             for cl in clip_way(e["geometry"]):
-                segs.append({"n": nm, "hw": hw, "cl": cl})
+                segs.append({"n": nm, "hw": [(hw, hw)] * len(cl), "cl": cl})
     if not segs:
-        print("警告: 没有河流中心线数据 (raw/rivers.json)")
+        print("警告: 没有河流中心线数据 (raw/merged.json 的 rivers)")
         return [], set()
 
     drop = set()
@@ -311,42 +356,71 @@ def build_rivers(ter, src):
         if len(g) < 4:
             continue
         poly = [to_local(p["lon"], p["lat"]) for p in g]
-        if poly[0] == poly[-1]:
-            poly = poly[:-1]
+        if poly[0] != poly[-1]:
+            # 开口环: 隐式闭合出的边界会斜穿水面, 面积全是假的(multipolygon 的开弧
+            # 要在 fetch 层按节点 id 拼成闭合环才认, 这里直接不认)
+            print("  跳过开口水面多边形 way %s (%d 点, 不是闭合环)" % (e.get("id"), len(poly)))
+            continue
+        poly = poly[:-1]
         if len(poly) < 3:
             continue
-        # 只认"中心线明显穿过它"的多边形: 湖/库区也会标 water=river,
-        # 拿湖的面积去除一段短河长会把河宽吹到几百米
-        best_si, best_n, best_len = None, 0, 0.0
+        # 只认"中心线明显穿过它"的多边形: 湖/库区也会标 water=river
+        # 逐站反推 —— 一条二十几公里的中心线 way 往往只有一小段是库区/宽水面,
+        # 把整条 way 赋成一个宽度会把窄河道吹成两百米宽, 河岸跑出真实水面
+        hits = {}
         for si, s in enumerate(segs):
-            inside = [p for p in s["cl"] if _pt_in_poly(p, poly)]
-            if len(inside) < 5:
+            ins = [i for i, p in enumerate(s["cl"]) if _pt_in_poly(p, poly)]
+            if len(ins) < 5:
                 continue
-            ln = sum(math.dist(inside[i], inside[i + 1]) for i in range(len(inside) - 1))
-            if len(inside) > best_n:
-                best_si, best_n, best_len = si, len(inside), ln
-        if best_si is None or best_len < 300:
-            continue
-        s = segs[best_si]
-        w = _poly_area(poly) / best_len
-        w = max(RIVER_W.get(s["n"], RIVER_W_DEF) * 0.6,
-                min(w, RIVER_W.get(s["n"], RIVER_W_DEF) * 2.2, 200))
-        s["hw"] = w / 2
-        drop.add(wi)
-        print("  河宽反推: %s 段%d 由 %d 点多边形(%.0fm 河长)得 %.0fm"
-              % (s["n"] or "(无名)", best_si, best_n, best_len, w))
+            ln = sum(math.dist(s["cl"][ins[k]], s["cl"][ins[k + 1]]) for k in range(len(ins) - 1))
+            if ln >= 300:
+                hits.setdefault(s["n"], []).append((si, ins, ln))
+        area = _poly_area(poly)
+        for nm, hs in hits.items():
+            tot = sum(h[2] for h in hs)
+            base = RIVER_W.get(nm, RIVER_W_DEF)
+            lo, hi = base * 0.5, min(base * 2.4, 220)
+            ws = []
+            for si, ins, _ln in hs:
+                s = segs[si]
+                for i in ins:
+                    nx, nz, _m = station_normal(s["cl"], i)
+                    x0, z0 = s["cl"][i]
+                    # 左右分开取法向弦宽: 多边形在中心线哪一侧宽, 我们的岸就在那一侧宽。
+                    # 注意 ribbon 里 L 在 +法向侧、R 在 -法向侧, 射线方向要对着, 反了就镜像
+                    dL = _ray_poly_hit(poly, x0, z0, nx, nz, hi * 1.5)
+                    dR = _ray_poly_hit(poly, x0, z0, -nx, -nz, hi * 1.5)
+                    # 打不到(几何异常)才退到面积/河长
+                    fb = area / tot / 2
+                    hl = max(lo, min(dL if dL is not None else fb, hi))
+                    hr = max(lo, min(dR if dR is not None else fb, hi))
+                    s["hw"][i] = (hl, hr)
+                    ws.append(hl + hr)
+            drop.add(wi)
+            ws.sort()
+            print("  河宽反推: %s 由 %d 点多边形(框内河长 %.0fm)逐站法向弦宽 全宽中位 %.0fm 跨 %.0f..%.0fm 覆盖 %d 站"
+                  % (nm or "(无名)", len(poly), tot, ws[len(ws) // 2], ws[0], ws[-1], len(ws)))
+
+    def smooth_w(hw, w=1):
+        """逐站河宽纵向抹平: 三点中位数削掉多边形边界处几米的突变和斜切边界打出的超长弦
+        (会在河岸上折出锯齿/甩出一块三角), 又不像均值那样把窄河道和宽水面平均成中间值。"""
+        n = len(hw)
+        return [sorted(win := hw[max(0, i - w):min(n, i + w + 1)])[len(win) // 2]
+                for i in range(n)]
 
     out = []
     for si, s in enumerate(segs):
-        hw = s["hw"]
+        hw = smooth_w(s["hw"])
         y, ok = water_line(s["cl"], ter, hw)
         bad = sum(1 for o in ok if not o)
         if bad:
             print("  %s 段%d: %d/%d 站与地形冲突(峰顶穿过), 跳过不渲染"
                   % (s["n"] or "(无名)", si, bad, len(ok)))
-        for cl, ys in split_runs(s["cl"], y, ok):
-            L, R = ribbon(cl, hw)
-            out.append({"n": s["n"], "w": hw * 2, "cl": cl, "L": L, "R": R, "y": ys})
+        for cl, ys, hs in split_runs(s["cl"], y, ok, hw=hw):
+            L, R = ribbon(cl, hs)
+            out.append({"n": s["n"], "w": sum(station_hw(hs, i)[0] + station_hw(hs, i)[1]
+                                              for i in range(len(hs))) / len(hs),
+                        "cl": cl, "L": L, "R": R, "y": ys})
     return out, drop
 
 
@@ -418,6 +492,9 @@ def main():
         "residential": (5, 3), "living_street": (4.5, 3), "pedestrian": (5, 2),
         "service": (3.5, 4), "track": (3, 4), "path": (1.8, 5),
         "footway": (1.8, 5), "steps": (1.8, 5), "cycleway": (2, 5),
+        # 匝道/连接道: 之前不在表里, 7 条 way 被整条丢掉, 路口就不连通
+        "motorway_link": (14, 0), "trunk_link": (12, 0),
+        "primary_link": (10, 1), "secondary_link": (8, 1), "tertiary_link": (7, 2),
     }
     roads = []
     for e in src["highways"]:
@@ -471,22 +548,27 @@ def main():
         return out
 
     def in_water(pts):
-        return bool(wet_ys(pts))
+        """整栋都在河带里才算"压在水里"。只要有一个顶点在河带上就删楼,
+        会把岸上的真实建筑吃掉(漓江边一排楼就是这么没的)。"""
+        ys = wet_ys(pts)
+        return len(ys) >= len(pts)
 
     def bheight(tags):
+        """返回 (高度, 是否来自标签)。height / building:levels 是 OSM 里仅有的高度依据,
+        本区只有 0 条 height、4 条 building:levels —— 其余只能按地段估层数。"""
         h = tags.get("height")
         if h:
             try:
-                return min(float(str(h).replace("m", "")), 300)
+                return min(float(str(h).replace("m", "")), 300), 1
             except ValueError:
                 pass
         lv = tags.get("building:levels")
         if lv:
             try:
-                return min(float(lv) * 3.0 + 1, 300)
+                return min(float(lv) * 3.0 + 1, 300), 1
             except ValueError:
                 pass
-        return None
+        return None, 0
 
     buildings = []
     in_river = 0
@@ -504,7 +586,7 @@ def main():
             in_river += 1
             continue
         tags = e.get("tags", {})
-        h = bheight(tags)
+        h, hl = bheight(tags)
         if h is None:
             if tags.get("building") in ("garage", "shed", "roof"):
                 h = 3.6
@@ -516,12 +598,17 @@ def main():
                 h = 4.2 + (floors - 1) * 3.1
         ys = [dem.at(pg["lon"], pg["lat"]) for pg in g]
         y = min(ys)
-        buildings.append({
+        b = {
             "p": [[round(x, 1), round(z, 1)] for x, z in pts],
             "h": round(h, 1),
             "y": round(y, 1),
             "c": tags.get("building") or "yes",
-        })
+        }
+        if tags.get("name"):
+            b["n"] = tags["name"]          # 楼名(县政府/酒店/学校…), 前端忽略不报错
+        if hl:
+            b["hl"] = 1                    # 高度来自 OSM 标签而不是估的
+        buildings.append(b)
 
     # ---- 多边形相交工具(补楼不能压已有建筑/步行街) ----
     def _ccw(a, b, c):
@@ -675,13 +762,17 @@ def main():
     dup_river = 0
     lifted = 0
     snapped = 0
+    open_ring = 0
     for wi, e in enumerate(src["water"]):
         g = e.get("geometry", [])
         if len(g) < 4:
             continue
         pts = [to_local(p["lon"], p["lat"]) for p in g]
-        if pts[0] == pts[-1]:
-            pts = pts[:-1]
+        if pts[0] != pts[-1]:
+            # 开口环当多边形用会隐式闭合出一条假水面(multipolygon 的没拼接开弧)
+            open_ring += 1
+            continue
+        pts = pts[:-1]
         if len(pts) < 3:
             continue
         # 已经用中心线缓冲成河带的(漓江/田家河本体)不再叠一层水面, 否则两张水共面
@@ -704,7 +795,8 @@ def main():
                 wy = tmin + 0.3
                 lifted += 1
         waters.append({"p": [[round(x, 1), round(z, 1)] for x, z in pts], "y": round(wy, 1)})
-    print("waters: 河带取代 %d, 对齐河面 %d, 水面被埋而抬高 %d" % (dup_river, snapped, lifted))
+    print("waters: 河带取代 %d, 对齐河面 %d, 水面被埋而抬高 %d, 开口环剔除 %d"
+          % (dup_river, snapped, lifted, open_ring))
 
     # ---- 商铺标记: 临主干道/步行街的楼底层开商铺 ----
     MAIN = {"primary", "secondary", "tertiary", "living_street", "pedestrian", "unclassified"}
@@ -742,11 +834,60 @@ def main():
                         grid[k] = (pr, nm, p[1], rd["c"])
     street = {f"{k[0]},{k[1]}": [v[1], round(v[2], 2), v[3]] for k, v in grid.items()}
 
-    # ---- 西街/县前街步行带导出 ----
-    ped = []
-    for rd in roads:
-        if rd["n"] in ("西街", "县前街"):
-            ped.append(rd["p"])
+    # ---- 步行带(步行街)导出 ----
+    # OSM 把西街画成两条命名 way, 中间靠一段没有 name 的 highway=pedestrian 连接段接上:
+    # 只按名字取, 西街就在蟠桃路口断成两截(实测两条命名 way 端点相距 63.8m)。
+    # 这里把命名步行街 way 与城区内无名 pedestrian 连接段按端点距离接成连续折线。
+    PED_NAMES = ("西街", "县前街")
+    PED_JOIN = 20.0
+
+    def _pd(pts):
+        return sum(math.dist((pts[i][0], pts[i][2]), (pts[i + 1][0], pts[i + 1][2]))
+                   for i in range(len(pts) - 1))
+
+    def _try_join(a, b, tol):
+        """端点最近(<=tol)的两条折线接起来, 必要时翻转; 重合点只留一个。"""
+        cand = [(math.dist((a[i][0], a[i][2]), (b[j][0], b[j][2])), i, j)
+                for i in (0, len(a) - 1) for j in (0, len(b) - 1)]
+        if not cand:
+            return None
+        d, i, j = min(cand)
+        if d > tol:
+            return None
+        A = a[::-1] if i == 0 else a          # 接点放到 A 的尾
+        B = b[::-1] if j == len(b) - 1 else b  # 接点放到 B 的首
+        return (A + B[1:]) if d < 0.5 else (A + B)
+
+    def merge_lines(lines, pool, tol):
+        lines, pool = [list(l) for l in lines], [list(l) for l in pool]
+        changed = True
+        while changed:
+            changed = False
+            for i in range(len(lines)):
+                for j in range(len(pool) - 1, -1, -1):
+                    m = _try_join(lines[i], pool[j], tol)
+                    if m:
+                        lines[i] = m
+                        pool.pop(j)
+                        changed = True
+            for i in range(len(lines)):
+                for j in range(len(lines) - 1, i, -1):
+                    m = _try_join(lines[i], lines[j], tol)
+                    if m:
+                        lines[i] = m
+                        lines.pop(j)
+                        changed = True
+        return lines
+
+    in_town = lambda rd: all(TOWN_X[0] <= q[0] <= TOWN_X[1] and TOWN_Z[0] <= q[2] <= TOWN_Z[1]
+                             for q in rd["p"])
+    ped_pool = [[p for p in rd["p"]] for rd in roads
+                if (rd["c"] == "pedestrian" or rd["n"] in PED_NAMES) and len(rd["p"]) > 1 and in_town(rd)]
+    ped = merge_lines(ped_pool, [], PED_JOIN)
+    # 前端出生点/西街标签取 ped[0]: 含西街顶点的折线必须排第一, 其次按长度
+    XJ = {(round(q[0], 3), round(q[2], 3)) for rd in roads if rd["n"] == "西街" for q in rd["p"]}
+    ped.sort(key=lambda l: (0 if any((round(q[0], 3), round(q[2], 3)) in XJ for q in l) else 1, -_pd(l)))
+    print("步行街折线: %d 条 总长 %.0fm (最长 %.0fm)" % (len(ped), sum(_pd(l) for l in ped), _pd(ped[0]) if ped else 0))
 
     peaks = []
     for e in src["peaks"]:
@@ -776,15 +917,36 @@ def main():
                 road_wet += 1
                 break
 
+    # ---- POI: amenity / shop / tourism / historic / leisure / place (node 或 way 质心) ----
+    POI_KEYS = ("amenity", "shop", "tourism", "historic", "leisure", "place")
+    pois = []
+    for e in src.get("pois") or []:
+        t = e.get("tags") or {}
+        cat = next((k for k in POI_KEYS if t.get(k)), None)
+        if not cat:
+            continue
+        lon, lat = e.get("lon"), e.get("lat")
+        if lon is None and e.get("geometry"):
+            g = e["geometry"]
+            lon = sum(p["lon"] for p in g) / len(g)
+            lat = sum(p["lat"] for p in g) / len(g)
+        if lon is None:
+            continue
+        x, z = to_local(lon, lat)
+        if not (0 <= x <= ter.sx and -ter.sz <= z <= 0):
+            continue
+        pois.append({"x": round(x, 1), "z": round(z, 1), "c": cat, "k": t[cat],
+                     "n": t.get("name") or t.get("name:en")})
+
     out = {"buildings": buildings, "roads": roads, "waters": waters, "peaks": peaks,
            "street": street, "ped": ped, "rivers": rivers_out, "waterMask": water_mask,
-           "meta": {"setback": SETBACK, "pedSetback": PED_SETBACK}}
+           "pois": pois, "meta": {"setback": SETBACK, "pedSetback": PED_SETBACK}}
     dst = os.path.join(ROOT, "web", "world", "osm.json")
     json.dump(out, open(dst, "w"), ensure_ascii=False)
     tsize = ter.save()
     print("补楼剔除河道内 %d 栋; 路面落在水带里的 %d 条(前端用 h0 铺成桥/堤)" % (in_river, road_wet))
     print(f"terrain: 河床下切 {len(wet)} 格 -> {tsize/1e6:.2f}MB")
-    print(f"buildings={len(buildings)} roads={len(roads)} waters={len(waters)} rivers={len(rivers_out)} peaks={len(peaks)} -> {dst} ({os.path.getsize(dst)/1e6:.2f}MB)")
+    print(f"buildings={len(buildings)} roads={len(roads)} waters={len(waters)} rivers={len(rivers_out)} peaks={len(peaks)} pois={len(pois)} street={len(street)} -> {dst} ({os.path.getsize(dst)/1e6:.2f}MB)")
 
 
 if __name__ == "__main__":
