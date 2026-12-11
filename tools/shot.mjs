@@ -8,10 +8,13 @@ const query = process.argv[3] || '';
 const waitMs = Number(process.argv[4] || 5000);
 mkdirSync('captures', { recursive: true });
 
+// 默认走硬件 GL(本机 AMD RX 7900 XT / V100); SHOT_GL=swift 可切回软件渲染做对照
+const glArgs = process.env.SHOT_GL === 'swift'
+  ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+  : ['--use-gl=angle', '--use-angle=gl', '--ignore-gpu-blocklist', '--enable-gpu-rasterization'];
 const browser = await chromium.launch({
   headless: true,
-  args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader',
-         '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-dev-shm-usage'],
+  args: ['--no-sandbox', ...glArgs, '--disable-dev-shm-usage'],
 });
 const page = await browser.newPage({ viewport: { width: 960, height: 600 }, deviceScaleFactor: 1 });
 const errors = [];

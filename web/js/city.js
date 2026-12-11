@@ -9,12 +9,12 @@ const FAC_STYLES = 7, SHOP_STYLES = 18, SIGN_STYLES = 8;
 const BAYS = 4, FLOORS = 4;
 
 // 竖直墙四边形: front=true 表示 (A,B,C) 从外侧看是逆时针
-function wallQuad(bag, ax, az, bx, bz, y0, y1, ua, ub, v0, v1, nx, nz, c0, c1, front) {
+function wallQuad(bag, ax, az, bx, bz, y0, y1, ua, ub, v0, v1, nx, nz, c0, c1, front, rgb) {
   const A = [ax, y0, az], B = [bx, y0, bz], C = [bx, y1, bz], D = [ax, y1, az];
   const uvA = [ua, v0], uvB = [ub, v0], uvC = [ub, v1], uvD = [ua, v1];
   const put = (p, uv, c) => {
     bag.pos.push(p[0], p[1], p[2]); bag.uv.push(uv[0], uv[1]); bag.nor.push(nx, 0, nz);
-    if (bag.col) bag.col.push(c, c, c);
+    if (bag.col) bag.col.push(rgb ? c * rgb[0] : c, rgb ? c * rgb[1] : c, rgb ? c * rgb[2] : c);
   };
   if (front) { put(A, uvA, c0); put(B, uvB, c0); put(C, uvC, c1); put(A, uvA, c0); put(C, uvC, c1); put(D, uvD, c1); }
   else { put(A, uvA, c0); put(C, uvC, c1); put(B, uvB, c0); put(A, uvA, c0); put(D, uvD, c1); put(C, uvC, c1); }
@@ -68,7 +68,9 @@ export function buildCity(osm, ground) {
     let cx0 = 0, cz0 = 0;
     for (const [x, z] of poly) { cx0 += x; cz0 += z; }
     const xj = nearXj(cx0 / n, cz0 / n);
-    const style = xj ? 6 : Math.floor(hash(bi * 1.37) * 6);
+    // 立面样式按地段选池(实景参考): 老街/街巷 米黄白灰+砖石, 干道 涂料/冷瓷, 城外 石/灰
+    const POOL = xj ? [6, 6, 0, 2] : b.z === 3 || b.z === 1 ? [0, 2, 3, 4] : b.z === 2 ? [1, 5, 0] : [4, 1];
+    const style = POOL[Math.floor(hash(bi * 1.37) * POOL.length)];
     const cells = atlases[style].cells;
 
     // 地面: 沿轮廓每 3m 采样, 墙脚取平均, 低于墙脚的部分用勒脚补齐
@@ -104,6 +106,8 @@ export function buildCity(osm, ground) {
 
     const uoff = Math.floor(hash(bi * 3.7) * BAYS);
     const tint = 0.88 + hash(bi * 5.3) * 0.16;
+    // 墙面底色按地段(实景参考): 老街/街巷 白灰抹灰偏暖, 干道 冷灰混凝土, 城外素灰
+    const wallTint = b.z === 3 || b.z === 1 ? [1.10, 1.02, 0.86] : b.z === 2 ? [0.9, 0.93, 0.97] : [0.96, 0.96, 0.94];
     const edges = [];
     let dist = 0;
     for (let i = 0; i < n; i++) {
@@ -119,8 +123,8 @@ export function buildCity(osm, ground) {
       const ua = mir ? u1 : u0, ub = mir ? u0 : u1;
       edges.push({ ax, az, bx, bz, len, nx, nz, front, mir, u0, u1, ua, ub, dist });
 
-      // 立面(商铺带以上)
-      wallQuad(fac[style], ax, az, bx, bz, fy, top, ua, ub, 0, vT, nx, nz, tint * 0.74, tint, front);
+      // 立面(商铺带以上): 图集是 BAYS×FLOORS 格, uv 每格对应一个开间/一层, 故整体除格数
+      wallQuad(fac[style], ax, az, bx, bz, fy, top, ua / BAYS, ub / BAYS, 0, vT / FLOORS, nx, nz, tint * 0.74, tint, front, wallTint);
       // 勒脚: 墙脚低于地面的部分
       wallQuad(plain, ax, az, bx, bz, ybot, y0, 0, len / 2, 0, 1, nx, nz, 0.55, 0.72, front);
 
@@ -251,7 +255,7 @@ export function buildCity(osm, ground) {
             if (e.front) pushTri(fac[style], A, B, C, uvA, uvB, uvC);
             else pushTri(fac[style], A, C, B, uvA, uvC, uvB);
             if (fac[style].col) {
-              for (let k = 0; k < 3; k++) fac[style].col.push(tint, tint, tint);
+              for (let k = 0; k < 3; k++) fac[style].col.push(tint * wallTint[0], tint * wallTint[1], tint * wallTint[2]);
             }
           }
         }
@@ -276,7 +280,7 @@ export function buildCity(osm, ground) {
             [0, 0], [len / 2, 0], [len / 2, 0.2]);
           pushTriUp(plain, [ax, top + ph, az], [bx + ix, top + ph, bz + iz], [ax + ix, top + ph, az + iz],
             [0, 0], [len / 2, 0.2], [0, 0.2]);
-          if (plain.col) for (let k = 0; k < 6; k++) plain.col.push(tint, tint, tint);
+          if (plain.col) for (let k = 0; k < 6; k++) plain.col.push(tint * wallTint[0], tint * wallTint[1], tint * wallTint[2]);
         }
       }
       // 屋顶杂物

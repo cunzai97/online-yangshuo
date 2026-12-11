@@ -216,7 +216,7 @@ async function main() {
             const c2 = [x + nx * o + tx * 4.6, z + nz * o + tz * 4.6];
             osm.buildings.push({
               p: [c1, c2, [c2[0] + nx * dep, c2[1] + nz * dep], [c1[0] + nx * dep, c1[1] + nz * dep]],
-              h: 8.5 + rnd(sb++ * 1.7) * 5, shop: 1,
+              h: 8.5 + rnd(sb++ * 1.7) * 5, shop: 1, z: 3,
             });
 
           }
