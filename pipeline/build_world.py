@@ -697,6 +697,33 @@ def main():
         ys = wet_ys(pts)
         return len(ys) >= len(pts)
 
+    # 补楼不许落进林地/农田: 卫星叠加实测补楼 13.4% 压在植被上(真实楼仅 0.5%),
+    # 山间林 pockets 里冒出整齐盒子最穿帮
+    forest_rings = []
+    try:
+        for ring in json.load(open(os.path.join(ROOT, "raw", "forest.json"))):
+            xy = [((lo - LON0) * 3600 * M_PER_SEC_LON, (LAT0 - la) * 3600 * M_PER_SEC_LAT) for lo, la in ring]
+            xy += xy[:1]
+            xs = [p[0] for p in xy]
+            zs = [p[1] for p in xy]
+            forest_rings.append((xy, min(xs), max(xs), min(zs), max(zs)))
+    except (OSError, ValueError):
+        pass
+
+    def in_forest(x, z):
+        for xy, x0, x1, z0, z1 in forest_rings:
+            if not (x0 <= x <= x1 and z0 <= z <= z1):
+                continue
+            inside = False
+            for i in range(len(xy) - 1):
+                ax, az = xy[i]
+                bx, bz = xy[i + 1]
+                if (az > z) != (bz > z) and x < (bx - ax) * (z - az) / (bz - az) + ax:
+                    inside = not inside
+            if inside:
+                return True
+        return False
+
     def bheight(tags):
         """返回 (高度, 是否来自标签)。height / building:levels 是本区仅有的高度依据 ——
         实测 merged.json 里只有 4 条 building:levels(5/4/3/1 层)、0 条 height。
@@ -885,6 +912,8 @@ def main():
                     if not (TOWN_X[0] <= cx <= TOWN_X[1] and TOWN_Z[0] <= cz <= TOWN_Z[1]):
                         continue
                     if (int(cx) // DEDUP, int(cz) // DEDUP) in real_cells:
+                        continue
+                    if in_forest(cx, cz):
                         continue
                     if rng.random() > keep:
                         continue
