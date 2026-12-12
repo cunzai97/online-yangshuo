@@ -1,40 +1,129 @@
 import * as THREE from 'three';
 import { makePlayer } from './player.ts';
+import type { Fleet, Vehicle } from './vehicles.ts';
 
-type Pose = { x:number; y:number; z:number; yaw:number; walk:boolean };
-type Peer = { pose: Pose; position: THREE.Vector3; avatar: ReturnType<typeof makePlayer> };
+type Pose = { x:number; y:number; z:number; yaw:number; walk:boolean; vehicle:number|null };
+type Peer = {
+  pose: Pose; position: THREE.Vector3; avatar: ReturnType<typeof makePlayer>;
+  name: string; tag?: THREE.Sprite;
+};
+
+function nameTag(name:string) {
+  const canvas = document.createElement('canvas');
+  const c = canvas.getContext('2d');
+  const font = '600 26px "PingFang SC","Noto Sans CJK SC",system-ui,sans-serif';
+  c.font = font;
+  const w = canvas.width = Math.ceil(c.measureText(name).width) + 60;
+  canvas.height = 52;
+  c.beginPath();
+  c.roundRect(1, 1, w-2, 50, 25);
+  c.fillStyle = '#102927eb';
+  c.fill();
+  c.lineWidth = 2;
+  c.strokeStyle = '#eff8e866';
+  c.stroke();
+  c.beginPath();
+  c.arc(23, 26, 6, 0, Math.PI*2);
+  c.fillStyle = '#98e4bb';
+  c.fill();
+  c.fillStyle = '#fff9ec';
+  c.font = font;
+  c.textBaseline = 'middle';
+  c.fillText(name, 39, 27);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const tag = new THREE.Sprite(new THREE.SpriteMaterial({
+    map, sizeAttenuation:false, depthTest:true, depthWrite:false, toneMapped:false, fog:false
+  }));
+  tag.name = name;
+  tag.center.set(.5, 0);
+  return tag;
+}
+
+function releaseTag(peer:Peer) {
+  if (!peer.tag) return;
+  peer.tag.removeFromParent();
+  peer.tag.material.map.dispose();
+  peer.tag.material.dispose();
+  peer.tag = undefined;
+}
 
 export function makeOnline(scene: THREE.Scene, surfaceAt: (x:number,z:number) => number,
-  setMode: (name:string) => void) {
+  setMode:(name:string)=>void, fleet:Fleet, changed:(v:Vehicle|null)=>void, notify:(text:string)=>void) {
   const selected = new URLSearchParams(location.search).get('room');
   const room = selected || '西街';
   const status = document.getElementById('room');
-  const stats = {connected:false, peers:0, visible:0};
   const peers = new Map<string,Peer>();
-  let socket: WebSocket | undefined, last = 0;
+  const stats = {
+    connected:false, peers:0, visible:0,
+    get nearby() {
+      return [...peers.values()].filter(p => p.avatar.state.visible && p.tag?.visible)
+        .map(p => ({name:p.tag.name, outfit:p.avatar.state.outfit, ride:p.avatar.state.ride}));
+    }
+  };
+  let socket: WebSocket | undefined, last = 0, sent: Pose | undefined;
+  let profile = {type:'profile', name:'游客', outfit:0};
+  let pending = true, waiting = false;
+  function setProfile(name:string, outfit:number) {
+    if (name === profile.name && outfit === profile.outfit) return;
+    profile = {type:'profile', name, outfit};
+    pending = true;
+  }
   function remove(id: string) {
-    peers.get(id)?.avatar.dispose();
+    const peer = peers.get(id);
+    if (!peer) return;
+    releaseTag(peer);
+    peer.avatar.dispose();
     peers.delete(id);
     stats.peers = peers.size;
   }
   function show() {
-    status.textContent = stats.connected ? room + ' · ' + (stats.peers + 1) + ' 人 · L 离开 · 共享昼夜' : 'L 加入联机';
+    status.textContent = stats.connected ? room + ' · ' + (stats.peers + 1) + ' 人' : '加入同游';
   }
   function connect() {
     const url = new URL('/ws', location.href);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     url.searchParams.set('room', room);
     const ws = socket = new WebSocket(url);
-    status.textContent = '正在加入 ' + room;
+    status.textContent = '正在加入…';
     ws.onmessage = event => {
       const m = JSON.parse(event.data);
-      if (m.type === 'hello') stats.connected = true;
+      if (m.type === 'hello') {
+        stats.connected = true;
+        fleet.enter(m.id,m.vehicles);
+        changed(null);
+        pending = true;
+        sent = undefined;
+        last = 0;
+      }
       if (m.type === 'light' || m.type === 'hello') setMode(m.light);
+      if (m.type === 'denied') {
+        waiting = false;
+        notify(m.reason);
+        return;
+      }
+      if (m.type === 'vehicle') {
+        const was = fleet.mounted;
+        fleet.apply(m.vehicle);
+        if (was !== fleet.mounted) {
+          waiting = false;
+          changed(fleet.mounted);
+        }
+        return;
+      }
+      if (m.type === 'profile') {
+        const peer = peers.get(m.id);
+        if (!peer) return;
+        if (peer.name !== m.name) releaseTag(peer);
+        peer.name = m.name;
+        peer.avatar.setOutfit(m.outfit);
+        return;
+      }
       if (m.type === 'pose') {
         const existing = peers.get(m.id);
         if (existing) { existing.pose = m; return; }
-        const avatar = makePlayer(scene, surfaceAt, () => false, true, 0xb44136);
-        peers.set(m.id, {pose:m, position:new THREE.Vector3(m.x,m.y,m.z), avatar});
+        const avatar = makePlayer(scene, surfaceAt, () => false, true);
+        peers.set(m.id, {pose:m, position:new THREE.Vector3(m.x,m.y,m.z), avatar, name:'游客'});
         stats.peers = peers.size;
       }
       if (m.type === 'leave') remove(m.id);
@@ -43,43 +132,92 @@ export function makeOnline(scene: THREE.Scene, surfaceAt: (x:number,z:number) =>
     ws.onclose = ev => {
       for (const id of peers.keys()) remove(id);
       socket = undefined;
+      waiting = false;
+      if (stats.connected) {
+        fleet.leave();
+        changed(null);
+      }
       stats.connected = false;
       stats.visible = 0;
       show();
-      if (ev.code !== 1000) status.textContent = '联机中断 · L 重试';
+      if (ev.reason === 'room full') status.textContent = '房间已满';
+      else if (ev.reason === 'invalid room') status.textContent = '房间名无效';
+      else if (ev.code !== 1000) status.textContent = '已断开 · 重试';
     };
   }
   function send(message: object) {
-    if (socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < 16384) socket.send(JSON.stringify(message));
+    if (socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount >= 16384) return false;
+    socket.send(JSON.stringify(message));
+    return true;
+  }
+  function mount(v:Vehicle,x:number,z:number,yaw:number) {
+    if (waiting) return;
+    if (socket) {
+      if (!stats.connected || !send({type:'mount',vehicle:v.id,x,y:surfaceAt(x,z),z,yaw})) {
+        notify('同游连接尚未就绪，请稍后再试');
+        return;
+      }
+      waiting = true;
+    } else {
+      fleet.apply({...v,rider:'local'});
+      changed(v);
+    }
+  }
+  function park(v:Vehicle) {
+    if (stats.connected && !send({type:'park',vehicle:v.id,x:v.x,y:surfaceAt(v.x,v.z),z:v.z,yaw:v.yaw})) {
+      notify('停车未同步，请稍后再试');
+      return false;
+    }
+    fleet.apply({...v,rider:null});
+    changed(null);
+    return true;
   }
   function update(x:number,y:number,z:number,yaw:number,walk:boolean,dt:number) {
     if (!stats.connected) return;
     const now = performance.now();
-    if (now - last >= 100) {
-      send({type:'pose', x,y,z,yaw,walk});
-      last = now;
+    if (pending && send(profile)) pending = false;
+    const vehicle = fleet.mounted?.id ?? null;
+    if (!waiting && now - last >= 100 && (!sent || sent.x !== x || sent.y !== y || sent.z !== z ||
+        sent.yaw !== yaw || sent.walk !== walk || sent.vehicle !== vehicle || now - last >= 2000)) {
+      const pose = {type:'pose', x,y,z,yaw,walk,vehicle};
+      if (send(pose)) { sent = pose; last = now; }
     }
     stats.visible = 0;
-    for (const {avatar, pose, position} of peers.values()) {
+    for (const [id,peer] of peers) {
+      const {avatar, pose, position} = peer;
       const dx = position.x, dz = position.z;
       const distance = Math.hypot(pose.x-x, pose.z-z);
-      if (!pose.walk || distance > 100 || distance < 0.6) {
-        avatar.hide();
-        position.set(pose.x,pose.y,pose.z);
-        continue;
-      }
-      position.lerp(pose, Math.hypot(pose.x-dx, pose.z-dz) > 8 ? 1 : 1-Math.exp(-14*dt));
-      avatar.remote(dt, now/1000, position, pose.yaw, position.x-dx, position.z-dz);
+      const hidden = !pose.walk || distance > 100 || distance < 0.6;
+      position.lerp(pose, hidden || Math.hypot(pose.x-dx, pose.z-dz) > 8 ? 1 : 1-Math.exp(-14*dt));
+      const v = pose.vehicle == null ? null : fleet.all[pose.vehicle];
+      const ridden = v?.rider === id ? v : null;
+      if (ridden) fleet.drive(ridden,position.x,position.z,pose.yaw);
+      if (hidden) { avatar.hide(); continue; }
+      avatar.setRide(ridden?.kind ?? 'walk');
+      avatar.remote(dt,now/1000,position,pose.yaw,position.x-dx,position.z-dz,ridden?.pedal);
+      if (walk && distance < 30) {
+        if (!peer.tag) {
+          peer.tag = nameTag(peer.name);
+          avatar.root.add(peer.tag);
+        }
+        const tag = peer.tag;
+        tag.visible = true;
+        tag.position.y = ridden ? 2.22 : 2.13;
+        tag.material.opacity = Math.min(1, (30-distance)/6);
+        // 固定约 26px 高，保留场景深度测试，让墙面遮住姓名牌。
+        const s = .67 / innerHeight;
+        const image = tag.material.map.image as HTMLCanvasElement;
+        tag.scale.set(image.width*s, image.height*s, 1);
+      } else if (peer.tag) peer.tag.visible = false;
       stats.visible++;
     }
   }
-  addEventListener('keydown', e => {
-    if (e.code !== 'KeyL' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  function toggle() {
     if (socket) socket.close(1000);
     else connect();
-  });
+  }
   addEventListener('pagehide', () => socket?.close(1000));
   show();
-  return {update, stats, joinSelected: () => { if (selected && !socket) connect(); },
+  return {update, stats, toggle, mount, park, get waiting(){return waiting;}, setProfile, joinSelected: () => { if (selected && !socket) connect(); },
     light:(light:string) => send({type:'light', light})};
 }

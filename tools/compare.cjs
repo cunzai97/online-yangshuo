@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const names = { shopday: '西街店面 · 白天', shopnight: '西街店面 · 夜间',
-  street: '西街 · 黄昏', aerial: '县城 · 白天俯瞰', night: '西街 · 夜景', route: '西街牌坊 · 两次往返' };
+  street: '西街 · 黄昏', third: '西街 · 第三人称', aerial: '县城 · 白天俯瞰', night: '西街 · 夜景', route: '西街牌坊 · 两次往返' };
 const labels = { first_ms: '导航至首帧', mean_ms: '平均帧间隔', p50_ms: 'P50', p95_ms: 'P95',
   triangles: '三角形', calls: '绘制次数', models: '起点 GLB 资源', buffers: '起点缓冲区',
   textures: '起点纹理', resident: '起点合计', peak: '全程分配峰值' };

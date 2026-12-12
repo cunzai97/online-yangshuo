@@ -1,0 +1,110 @@
+// 真实页面下验证人物、两轮车和 UI 互斥，保存可目视对比的截图与绘制量。
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { CHROMIUM, SHOT_GL, BENCH_URL='http://127.0.0.1:38411/' } = process.env;
+const out = process.argv[2] || 'captures/tour';
+async function test() {
+  fs.mkdirSync(out,{recursive:true});
+  const browser = await chromium.launch({executablePath:CHROMIUM,
+    args:SHOT_GL==='swift' ? ['--use-angle=swiftshader','--enable-unsafe-swiftshader'] : []});
+  try {
+    const page = await browser.newPage({viewport:{width:1080,height:680}});
+    page.setDefaultTimeout(90000);
+    const errors = [], shots = [];
+    page.on('pageerror', e=>errors.push(e.message));
+    page.on('console', m=>{ if (m.type()==='error') errors.push(m.text()); });
+    page.on('websocket', ()=>errors.push('单人模式发起了联机'));
+    const key = k=>page.keyboard.press(k);
+    const ready = ()=>page.waitForFunction(()=>window.__ready && !window.__stats.tiles.pending);
+    const frame = ()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+    async function shot(label) {
+      await frame();
+      await page.screenshot({path:out+'/'+label+'.png'});
+      const record = await page.evaluate(()=>{
+        const {player,graphics,pose} = window.__stats;
+        return {ride:player.ride, outfit:player.outfit,visible:player.visible,calls:graphics.calls,triangles:graphics.triangles,pose};
+      });
+      shots.push({label,...record});
+      console.log(label,JSON.stringify(record));
+    }
+    await page.goto(new URL('?verify=1&mode=day&view=third',BENCH_URL).href);
+    await ready();
+    const vehicle = id=>page.evaluate(id=>__stats.vehicles.nearby.find(v=>v.id===id),id);
+    const approach = async id=>{
+      await page.keyboard.down('w');
+      await page.waitForFunction(id=>__stats.vehicles.nearest===id,id);
+      await page.keyboard.up('w');
+    };
+    const original = await vehicle(0);
+    assert.equal(original.kind,'bike');
+    assert.equal((await vehicle(1)).kind,'scooter');
+    assert.equal(await page.evaluate(()=>__stats.vehicles.nearest),null);
+    await shot('walk');
+    await key('b');
+    assert.equal(await page.evaluate(()=>__stats.vehicles.mounted),null,'远处不能凭空骑车');
+    await page.click('[data-key=KeyI]');
+    await page.fill('#nickname','   ');
+    assert(await page.isDisabled('#saveProfile'));
+    await page.fill('#nickname','桂小满');
+    await page.click('[data-outfit="1"]');
+    assert.equal(await page.locator('#profile [data-ride], #rides').count(),0);
+    await shot('profile');
+    await page.click('#saveProfile');
+    assert.equal(await page.textContent('#myName'),'桂小满');
+    assert.equal(await page.evaluate(()=>__stats.vehicles.mounted),null);
+    await approach(0);
+    await shot('near');
+    await page.click('nav [data-key=KeyB]');
+    await page.waitForFunction(()=>__stats.vehicles.mounted===0 && __stats.player.ride==='bike' && __stats.player.visible);
+    await shot('bike');
+    const start = await page.evaluate(()=>__stats.pose.slice());
+    await page.keyboard.down('w');
+    await page.waitForFunction(([x,z])=>Math.hypot(__stats.pose[0]-x,__stats.pose[1]-z)>=2,start);
+    await page.keyboard.up('w');
+    await page.keyboard.down('Space');
+    await page.waitForFunction(()=>document.getElementById('kmh').textContent==='0');
+    await page.keyboard.up('Space');
+    await key('b');
+    const parked = await vehicle(0);
+    assert.equal(parked.rider,null);
+    assert(Math.hypot(parked.x-original.x,parked.z-original.z)>1.2);
+    assert.equal(await page.evaluate(()=>__stats.player.ride),'walk');
+    await shot('park');
+    await key('b');
+    await page.waitForFunction(()=>__stats.vehicles.mounted===0);
+    await key('i');
+    await page.click('[data-outfit="3"]');
+    await key('Escape');
+    await page.waitForFunction(()=>!document.querySelector('dialog[open]'));
+    assert(await page.evaluate(()=>__stats.player.outfit===1 && __stats.vehicles.mounted===0));
+    await key('m');
+    await page.waitForSelector('#worldmap');
+    await key('Escape');
+    await page.waitForSelector('#worldmap',{state:'hidden'});
+    await key('v');
+    await page.waitForFunction(()=>__stats.player.ride==='walk' && !__stats.player.visible);
+    const afterFlight = await vehicle(0);
+    assert.equal(afterFlight.rider,null);
+    assert.equal(parked.x,afterFlight.x);
+    assert.equal(parked.z,afterFlight.z);
+    await page.reload();
+    await ready();
+    assert.equal(await page.textContent('#myName'),'桂小满');
+    assert(await page.evaluate(()=>__stats.player.outfit===1 && __stats.player.ride==='walk'));
+    await approach(1);
+    await key('b');
+    await page.waitForFunction(()=>__stats.vehicles.mounted===1 && __stats.player.ride==='scooter');
+    await shot('scooter');
+    await key('m');
+    await page.waitForSelector('#worldmap');
+    await frame();
+    await page.mouse.click(420,330);
+    await key('m');
+    await page.waitForFunction(()=>__stats.vehicles.mounted===null && __stats.player.ride==='walk');
+    assert.deepEqual(errors,[]);
+    fs.writeFileSync(out+'/tour.json',JSON.stringify(shots,null,2));
+    console.log('OK 远距禁骑、人物面板无车、走近两种车、刹车原位停放、再骑同一辆、起飞和传送留车');
+  } finally { await browser.close(); }
+}
+test().catch(e=>{ console.error(e); process.exitCode=1; });

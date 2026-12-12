@@ -10,7 +10,8 @@
     "build": "npm run world && npm run typecheck && vite build",
     "start": "node server/index.mjs",
     "bench": "node tools/bench.cjs",
-    "test:online": "node tools/online.cjs"
+    "test:online": "node tools/online.cjs",
+    "test:tour": "node tools/tour.cjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.21.0",

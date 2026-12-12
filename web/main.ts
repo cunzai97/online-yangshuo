@@ -1,10 +1,15 @@
 import * as THREE from 'three';
-import type { Footprint } from './js/world.ts';
+import { makeCollision, findSpawn } from './js/world.ts';
 import { openWorld, streamTiles } from './js/tiles.ts';
 import { makeGraphics } from './js/graphics.ts';
 import { makePhysics } from './js/physics.ts';
 import { makeOnline } from './js/online.ts';
 import { makePlayer } from './js/player.ts';
+import { makeDrive, willFit } from './js/ride.ts';
+import { makeVehicles, vehicleHints, type Vehicle } from './js/vehicles.ts';
+import { makeVehicleView } from './js/vehicleView.ts';
+import { makeProfilePanel, readProfile } from './js/profile.ts';
+import { bindControls } from './js/controls.ts';
 import { hash, lerp } from './js/util.ts';
 import { makeGround, buildTerrain } from './js/terrain.ts';
 import { buildCity } from './js/city.ts';
@@ -66,58 +71,15 @@ function makeLabel(text, big = false) {
   return spr;
 }
 
-// 建筑碰撞: 16m 网格 + 多边形射线法(比 AABB 准, L 形/凹形楼不会把空地也堵死)
-const OFF8 = [[1, 0], [0.707, 0.707], [0, 1], [-0.707, 0.707], [-1, 0], [-0.707, -0.707], [0, -1], [0.707, -0.707]];
-function makeCollision(buildings: Footprint[]) {
-  const CS = 16;
-  const grid = new Map();
-  const polys = [];
-  for (const b of buildings) {
-    if (b.p.length < 3) continue;
-    let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9;
-    for (const [x, z] of b.p) {
-      minx = Math.min(minx, x); maxx = Math.max(maxx, x);
-      minz = Math.min(minz, z); maxz = Math.max(maxz, z);
-    }
-    const poly = { p: b.p, minx, maxx, minz, maxz };
-    polys.push(poly);
-    for (let cx = Math.floor(minx / CS); cx <= Math.floor(maxx / CS); cx++) {
-      for (let cz = Math.floor(minz / CS); cz <= Math.floor(maxz / CS); cz++) {
-        const k = cx + ',' + cz;
-        let l = grid.get(k);
-        if (!l) grid.set(k, l = []);
-        l.push(poly);
-      }
-    }
-  }
-  const inPoly = (p, x, z) => {
-    let c = false;
-    for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
-      const x1 = p[i][0], z1 = p[i][1], x2 = p[j][0], z2 = p[j][1];
-      if ((z1 > z) !== (z2 > z) && x < (x2 - x1) * (z - z1) / (z2 - z1) + x1) c = !c;
-    }
-    return c;
-  };
-  const blocked = (x, z, r = 0) => {
-    const cx = Math.floor(x / CS), cz = Math.floor(z / CS);
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dz = -1; dz <= 1; dz++) {
-        const l = grid.get((cx + dx) + ',' + (cz + dz));
-        if (!l) continue;
-        for (const b of l) {
-          if (x < b.minx - r || x > b.maxx + r || z < b.minz - r || z > b.maxz + r) continue;
-          if (inPoly(b.p, x, z)) return true;
-          if (r > 0) for (const [ox, oz] of OFF8) if (inPoly(b.p, x + ox * r, z + oz * r)) return true;
-        }
-      }
-    }
-    return false;
-  };
-  return { blocked, polys };
-}
-
 async function main() {
+  const lock = document.getElementById('lock');
+  const hud = document.getElementById('hud');
+  const closeMap = document.getElementById('closeMap');
+  const profilePanel = document.querySelector<HTMLDialogElement>('#profile')!;
+  const helpPanel = document.querySelector<HTMLDialogElement>('#helpPanel')!;
+  const inPanel = () => profilePanel.open || helpPanel.open;
   const { terrain: t, osm, content, worker, manifest } = await openWorld();
+  lock.textContent = '正在搭建西街…';
   const ground = makeGround(t);
   const { groundY } = ground;
 
@@ -186,18 +148,24 @@ async function main() {
   let mapOpen = false, mapZoom = 800;
   const sizeMap = () => { mapCv.width = innerWidth; mapCv.height = innerHeight; };
   const setMap = (v) => {
+    release();
     mapOpen = v;
+    hud.hidden = v;
+    closeMap.hidden = !v;
     mapCv.style.display = v ? 'block' : 'none';
     if (v) {
       worldMap ??= makeWorldMap(osm, content);
       sizeMap();
     }
   };
+  closeMap.onclick = () => setMap(false);
   addEventListener('wheel', (e) => {
+    if (inPanel() || e.ctrlKey) return;
     if (!mapOpen) {
       if (mode === 'walk') {
         e.preventDefault();
         player.scroll(e.deltaY * (e.deltaMode ? 32 : 1));
+        updateHud();
       }
       return;
     }
@@ -211,6 +179,7 @@ async function main() {
     if (!p) return;
     const hit = nearestPlace(worldMap, p.x, p.z, (x, z) => blocked(x, z, R_BODY));
     if (!hit) return;
+    if (!park(false)) return;
     const name = streetAt(hit.x, hit.z) || hit.name || '无名路';
     worldMap.note = '已传送: ' + name;
     poseStat[0] = Math.round(hit.x); poseStat[1] = Math.round(hit.z);
@@ -221,7 +190,7 @@ async function main() {
     } else {
       camera.position.set(hit.x, groundY(hit.x, hit.z) + 130, hit.z);
     }
-    hudStreet.textContent = '你在: ' + name;
+    hudStreet.textContent = name;
   });
   const city = buildCity(osm, ground);
   for (const m of [...city.facMeshes, ...city.shpMeshes, ...city.signMeshes]) scene.add(m);
@@ -241,6 +210,7 @@ async function main() {
     visibility.track(mesh, 16, null, 62);
   }
   const R_BODY = 0.38;
+  lock.textContent = '正在准备漫游…';
   const physics = await makePhysics(osm.buildings, west.obstacles, roads.surfaceAt, R_BODY);
   const { blocked: insideFurniture } = makeCollision(west.obstacles);
   const blocked = (x, z, r) => insideBuilding(x, z, r) || insideFurniture(x, z, r);
@@ -253,7 +223,7 @@ async function main() {
   for (const mesh of [
     city.acMesh, city.balcMesh, city.railMesh, city.awnMesh, city.tankMesh, city.solarMesh, city.shedMesh,
     roads.trunkMesh, roads.crownMesh, roads.poleMesh, roads.armMesh, roads.headMesh, roads.glowMesh,
-    street.bikeMesh, street.poleMesh,
+    street.poleMesh,
   ]) visibility.track(mesh);
 
   const landmarks = makeLandmarks(scene, ground, content);
@@ -405,7 +375,8 @@ async function main() {
   const SPD_WALK = 2.4, SPD_RUN = 5.0, SPD_CROUCH = 1.0;
   const GRAV = -16.5, JUMP_V = 4.3;
   let mode = 'walk';
-  let px = 4120, pz = -3050, py = 0, yawW = -Math.PI / 2, pitchW = -0.05;
+  let {x:px, z:pz, yaw:yawW} = findSpawn(osm,blocked);
+  let py = 0, pitchW = -.05;
   // 相机朝向向鼠标目标缓动, 转头有重量而不是 1:1 跟手
   let viewYaw = yawW, viewPitch = pitchW;
   let vy = 0, jumpOff = 0, onGround = true, eyeH = EYE_STAND, landDip = 0, fovCur = 68;
@@ -426,30 +397,89 @@ async function main() {
     return null;
   };
 
-  // 出生点: 西街 polyline 上找一段 18m 无建筑的开阔处
-  {
-    const line = (osm.ped && osm.ped[0]) || null;
-    if (line && line.length > 2) {
-      let found = false;
-      for (let k = 1; k < line.length && !found; k++) {
-        const [x0, , z0] = line[k - 1], [x1, , z1] = line[k];
-        const seg = Math.hypot(x1 - x0, z1 - z0);
-        if (seg < 20) continue;
-        for (let s = 0; s <= seg - 18 && !found; s += 3) {
-          const t = s / seg, tx = x0 + (x1 - x0) * t, tz = z0 + (z1 - z0) * t;
-          const ux = (x1 - x0) / seg, uz = (z1 - z0) / seg;
-          let ok = true;
-          for (let q2 = 0; q2 <= 18; q2 += 3) {
-            if (blocked(tx + ux * q2, tz + uz * q2, R_BODY)) { ok = false; break; }
-          }
-          if (ok) { px = tx; pz = tz; yawW = Math.atan2(-ux, -uz); found = true; }
-        }
-      }
-    }
+  const fleet = makeVehicles(osm.vehicles,blocked);
+  const vehicles = makeVehicleView(scene,roads.surfaceAt);
+  function move(x:number,z:number,dx:number,dz:number) {
+    const result = physics.move(x,z,dx,dz);
+    if (fleet.obstructed(x,z,result.x,result.z)) return {x,z,hit:true};
+    return result;
   }
-
-  const online = makeOnline(scene, roads.surfaceAt, setMode);
-  const player = makePlayer(scene, roads.surfaceAt, blocked, params.get('view') === 'third');
+  const hints = vehicleHints(fleet,roads.surfaceAt);
+  const online = makeOnline(scene,roads.surfaceAt,setMode,fleet,rideChanged,notify);
+  let profile = readProfile();
+  const player = makePlayer(scene, roads.surfaceAt, blocked, params.get('view') === 'third', profile.outfit);
+  const drive = makeDrive();
+  let mouseTurn = 0;
+  let frame = 0, speedCur = 0, walkPhase = 0, last = performance.now();
+  const kmh = document.getElementById('kmh');
+  const toast = document.getElementById('toast');
+  let fade:number;
+  function notify(message:string) {
+    clearTimeout(fade);
+    toast.textContent = message;
+    toast.hidden = false;
+    fade = window.setTimeout(()=>{ toast.hidden = true; },2600);
+  }
+  function updateHud() {
+    const {third,ride} = player.state;
+    const flying = mode === 'fly';
+    document.getElementById('myName').textContent = profile.name;
+    document.getElementById('view').textContent = third ? '第三人称' : '第一人称';
+    document.getElementById('flight').textContent = flying ? '落地' : '飞行';
+    document.querySelector<HTMLButtonElement>('[data-key="KeyF"]').disabled = flying;
+    document.getElementById('motion').hidden = ride === 'walk';
+    document.getElementById('touchAction').textContent = flying ? '上升' : ride === 'walk' ? '跳跃' : '刹车';
+  }
+  function resetMotion() {
+    drive.reset();
+    mouseTurn = speedCur = 0;
+    kmh.textContent = '0';
+  }
+  function rideChanged(car:Vehicle|null) {
+    resetMotion();
+    if (car) {
+      px = car.x; pz = car.z; yawW = car.yaw;
+      viewYaw = yawW; pitchW = -.07;
+      vy = jumpOff = landDip = 0; onGround = true;
+      player.state.third = true;
+      notify((car.kind === 'bike' ? '自行车' : '小电驴') + ' · 空格刹车 · B 停车下车');
+    }
+    player.setRide(car?.kind ?? 'walk');
+    updateHud();
+  }
+  function park(stepAside:boolean) {
+    const car = fleet.mounted;
+    if (!car) return true;
+    const spot = stepAside && fleet.stepOff(car);
+    if (stepAside && !spot) { notify('车旁没有空位，移到开阔处再停车'); return false; }
+    if (!online.park(car)) return false;
+    if (spot) {
+      px = spot.x; pz = spot.z;
+      py = roads.surfaceAt(px,pz)+EYE_STAND;
+      notify(online.stats.connected ? '已停车，同游的人可以接手' : '已停车，车留在这里');
+    }
+    return true;
+  }
+  function interact() {
+    if (mode !== 'walk') { notify('先按 V 落地再骑车'); return; }
+    if (fleet.mounted) { park(true); return; }
+    if (!onGround) { notify('双脚落地后再上车'); return; }
+    fleet.scan(px,pz);
+    const v = fleet.nearest;
+    if (!v) { notify(hints.directions(px,pz,yawW)); return; }
+    if (!willFit(v.x,v.z,v.yaw,physics.move)) { notify('这辆车周围太窄，试试旁边的车'); return; }
+    resetMotion();
+    online.mount(v,px,pz,yawW);
+  }
+  const editProfile = makeProfilePanel(renderer, (next,saved) => {
+    if (mode === 'walk' && profile.outfit !== next.outfit) player.state.third = true;
+    profile = next;
+    player.setOutfit(profile.outfit);
+    online.setProfile(profile.name,profile.outfit);
+    updateHud();
+    notify(saved ? '已换好装扮 · ' + profile.name : '本机存储不可用，本次漫游仍可使用');
+  });
+  online.setProfile(profile.name,profile.outfit);
   if (params.get('cam')) {
     const [a, b, c2, d, e] = params.get('cam').split(',').map(Number);
     px = a; pz = b; mode = 'fly';
@@ -459,36 +489,50 @@ async function main() {
   }
   if (params.get('zoom')) mapZoom = clampZoom(Number(params.get('zoom')));
 
-  const lock = document.getElementById('lock');
-  lock.addEventListener('click', () => renderer.domElement.requestPointerLock());
-  document.addEventListener('pointerlockchange', () => {
-    lock.style.display = document.pointerLockElement ? 'none' : 'flex';
-  });
-  addEventListener('mousemove', (e) => {
-    if (!document.pointerLockElement) return;
-    const d = 0.0022;
+  function look(x:number,y:number) {
+    if (mapOpen) return;
+    const d = .0022;
     if (mode === 'walk') {
-      yawW -= e.movementX * d;
-      pitchW = Math.max(-1.3, Math.min(1.3, pitchW - e.movementY * d));
+      if (!fleet.mounted) yawW -= x*d;
+      else mouseTurn = THREE.MathUtils.clamp(mouseTurn-x*d,-.5,.5);
+      pitchW = THREE.MathUtils.clamp(pitchW-y*d,-1.3,1.3);
     } else {
-      startYaw -= e.movementX * d;
-      flyPitch = Math.max(-1.4, Math.min(1.4, flyPitch - e.movementY * d));
+      startYaw -= x*d;
+      flyPitch = THREE.MathUtils.clamp(flyPitch-y*d,-1.4,1.4);
     }
-  });
-  addEventListener('keydown', (e) => {
-    keys[e.code] = true;
-    if (e.repeat) return;
-    if (e.code === 'KeyF' && mode === 'walk' && !mapOpen) player.state.third = !player.state.third;
-    if (e.code === 'KeyV') toggleMode();
-    if (e.code === 'KeyM') setMap(!mapOpen);
-    if (['Digit1', 'Digit2', 'Digit3'].includes(e.code)) {
-      setMode(['day', 'dusk', 'night'][Number(e.code.slice(-1)) - 1]);
-      online.light(modeName);
+  }
+  function action(code:string) {
+    if (mapOpen) {
+      if (code === 'KeyM' || code === 'Escape') setMap(false);
+      else keys[code] = false;
+      return;
     }
-  });
-  addEventListener('keyup', (e) => { keys[e.code] = false; });
+    if (online.waiting && code !== 'KeyL') { keys[code] = false; return; }
+    switch (code) {
+      case 'KeyI': release(); editProfile(profile); return;
+      case 'KeyH': release(); helpPanel.showModal(); return;
+      case 'KeyL': if (park(true)) online.toggle(); return;
+      case 'KeyG': graphics.cycle(); return;
+      case 'KeyP': graphics.togglePanel(); return;
+      case 'KeyV': toggleMode(); updateHud(); return;
+      case 'KeyM': setMap(true); return;
+      case 'KeyF':
+        if (mode === 'walk') { player.state.third = !player.state.third; updateHud(); }
+        return;
+      case 'KeyB': interact(); return;
+      case 'Time': case 'Digit1': case 'Digit2': case 'Digit3': {
+        const times = ['day','dusk','night'];
+        setMode(times[code === 'Time' ? (times.indexOf(modeName)+1)%3 : Number(code.slice(-1))-1]);
+        online.light(modeName);
+        return;
+      }
+    }
+  }
+  const release = bindControls(renderer.domElement,keys,action,look,resetMotion);
   function toggleMode() {
+    resetMotion();
     if (mode === 'walk') {
+      if (!park(true)) return;
       mode = 'fly';
       player.hide();
       camera.position.set(px, groundY(px, pz) + 130, pz);
@@ -507,7 +551,6 @@ async function main() {
   }
 
   const hudStreet = document.getElementById('street');
-  let frame = 0, speedCur = 0, walkPhase = 0, last = performance.now();
   const fwd = new THREE.Vector3(), right = new THREE.Vector3();
 
   function tick(now) {
@@ -517,31 +560,35 @@ async function main() {
     last = now;
 
     if (mode === 'walk') {
-      const crouch = !!(keys.ControlLeft || keys.KeyC);
-      const run = !!(keys.ShiftLeft || keys.ShiftRight);
-      let mx = 0, mz = 0;
-      const fx = -Math.sin(yawW), fz = -Math.cos(yawW);
-      const rx = -fz, rz = fx;
-      if (keys.KeyW || keys.ArrowUp) { mx += fx; mz += fz; }
-      if (keys.KeyS || keys.ArrowDown) { mx -= fx; mz -= fz; }
-      if (keys.KeyA || keys.ArrowLeft) { mx -= rx; mz -= rz; }
-      if (keys.KeyD || keys.ArrowRight) { mx += rx; mz += rz; }
-      const ml = Math.hypot(mx, mz);
-      const moving = ml > 0;
+      const riding = fleet.mounted;
+      const crouch = !riding && !!(keys.ControlLeft || keys.KeyC);
       const lastX = px, lastZ = pz;
-      // 松键时目标必须是 0: 曾经无条件 lerp 到 walk 速度, 与减速互相打架,
-      // 平衡点 0.49 m/s —— 松手后角色永远停不下来
-      const target = moving ? (crouch ? SPD_CROUCH : run ? SPD_RUN : SPD_WALK) : 0;
-      speedCur = lerp(speedCur, target, 1 - Math.exp((moving ? -9 : -12) * dt));
-      if (moving) {
-        const step = speedCur * dt;
-        const move = physics.move(px, pz, mx / ml * step, mz / ml * step);
-        px = move.x;
-        pz = move.z;
-        if (move.hit) speedCur *= 1 - Math.min(0.6, 7 * dt);
-        walkPhase += step * 2.4;
+      const rx = Math.cos(yawW), rz = -Math.sin(yawW);
+      if (riding) {
+        const step = drive.step(riding.kind,dt,keys,px,pz,yawW,move,mouseTurn);
+        mouseTurn = 0;
+        fleet.drive(riding,step.x,step.z,step.yaw);
+        px = riding.x; pz = riding.z; yawW = riding.yaw;
+        speedCur = Math.abs(step.speed);
+        const speed = String(Math.round(speedCur*3.6));
+        if (kmh.textContent !== speed) kmh.textContent = speed;
+      } else if (!online.waiting) {
+        const run = !!(keys.ShiftLeft || keys.ShiftRight);
+        const forward = +!!(keys.KeyW || keys.ArrowUp) - +!!(keys.KeyS || keys.ArrowDown);
+        const side = +!!(keys.KeyD || keys.ArrowRight) - +!!(keys.KeyA || keys.ArrowLeft);
+        const ml = Math.hypot(forward,side);
+        const target = ml ? (crouch ? SPD_CROUCH : run ? SPD_RUN : SPD_WALK) : 0;
+        speedCur = lerp(speedCur, target, 1 - Math.exp((ml ? -9 : -12) * dt));
+        if (ml) {
+          const step = speedCur * dt / ml;
+          const next = move(px,pz,(forward*rz+side*rx)*step,(-forward*rx+side*rz)*step);
+          px = next.x; pz = next.z;
+          if (next.hit) speedCur *= 1 - Math.min(0.6,7*dt);
+          walkPhase += ml * step * 2.4;
+        }
+        if (keys.Space && onGround && !crouch) { vy = JUMP_V; onGround = false; }
       }
-      if (keys.Space && onGround && !crouch) { vy = JUMP_V; onGround = false; }
+      const moving = !riding && (px !== lastX || pz !== lastZ);
       if (!onGround) {
         vy += GRAV * dt;
         jumpOff += vy * dt;
@@ -565,10 +612,10 @@ async function main() {
       const idle = 1 - Math.min(1, speedCur / 0.5);
       camera.rotation.order = 'YXZ';
       camera.rotation.set(
-        viewPitch + Math.sin(walkPhase * 2) * 0.006 + Math.sin(bt * 1.5) * 0.0022 * idle,
+        viewPitch + Math.sin(walkPhase * 2) * (riding ? 0 : 0.006) + Math.sin(bt * 1.5) * 0.0022 * idle,
         viewYaw + Math.sin(bt * 1.05) * 0.0016 * idle,
         sway * 0.5);
-      player.update(camera, dt, bt, px, pz, viewYaw, viewPitch, px-lastX, pz-lastZ, jumpOff, vy, crouch, landDip);
+      player.update(camera, dt, bt, px, pz, viewYaw, viewPitch, px-lastX, pz-lastZ, jumpOff, vy, crouch, landDip, yawW, riding?.pedal);
       const fovT = 68 + 6 * Math.min(1, Math.max(0, (speedCur - SPD_WALK) / (SPD_RUN - SPD_WALK))) - (crouch ? 2 : 0);
       fovCur = lerp(fovCur, fovT, 1 - Math.exp(-5 * dt));
       if (Math.abs(camera.fov - fovCur) > 0.01) { camera.fov = fovCur; camera.updateProjectionMatrix(); }
@@ -581,19 +628,25 @@ async function main() {
       if (keys.KeyA) camera.position.addScaledVector(right, -speed);
       if (keys.KeyD) camera.position.addScaledVector(right, speed);
       if (keys.KeyQ) camera.position.y -= speed;
-      if (keys.KeyE) camera.position.y += speed;
+      if (keys.KeyE || keys.Space) camera.position.y += speed;
       const gy = groundY(camera.position.x, camera.position.z) + 2.2;
       if (camera.position.y < gy) camera.position.y = gy;
       camera.rotation.order = 'YXZ';
       camera.rotation.set(flyPitch, startYaw, 0);
     }
 
-    online.update(px, roads.surfaceAt(px, pz) + jumpOff, pz, viewYaw, mode === 'walk', dt);
+    online.update(px,roads.surfaceAt(px,pz)+jumpOff,pz,fleet.mounted ? yawW : viewYaw,mode === 'walk',dt);
+    // 弹窗仅在换装和旋转时单独画人物，保留最后一帧街景和房间的实时同步。
+    if (inPanel() && frame >= 3) {
+      graphics.pause();
+      requestAnimationFrame(tick);
+      return;
+    }
     street.update(dt);
 
     if ((frame++ & 15) === 0) {
       const s = streetAt(mode === 'walk' ? px : camera.position.x, mode === 'walk' ? pz : camera.position.z);
-      hudStreet.textContent = s ? '你在: ' + s : '你在: 郊野';
+      hudStreet.textContent = s || '郊野';
     }
     sky.mesh.position.copy(camera.position);
     // 河名标签按距离放大: 固定世界尺寸的 sprite 在几百米外只有十几个像素, 读不出字
@@ -602,9 +655,13 @@ async function main() {
       L.spr.scale.set(L.w * k, L.h * k, 1);
     }
     const frustum = visibility.update(camera);
+    fleet.scan(px,pz);
+    hints.update(camera,mode === 'walk',online.waiting);
+    vehicles.update(fleet.all,camera,player.state.visible ? null : fleet.mounted?.id ?? null,frustum);
     landmarks.update(camera.position, frustum);
     tiles.update(camera.position);
-    graphics.draw();
+    if (!mapOpen || frame <= 3) graphics.draw();
+    else graphics.pause();
     // 无头验收要能实时读到传送后的落点, 出生时那一份 stats 不够用(软渲染几 fps 时 16 帧要好几秒)
     poseStat[0] = Math.round(mode === 'walk' ? px : camera.position.x);
     poseStat[1] = Math.round(mode === 'walk' ? pz : camera.position.z);
@@ -619,6 +676,8 @@ async function main() {
       }, mapZoom);
     }
     if (frame === 3) {
+      lock.hidden = true;
+      hud.hidden = mapOpen;
       window.__ready = true;
       online.joinSelected();
     }
@@ -626,6 +685,7 @@ async function main() {
   }
 
   setMode(params.get('mode') || 'dusk');
+  updateHud();
   if (params.get('map') === '1') setMap(true);
   if (mode === 'walk') {
     py = roads.surfaceAt(px, pz) + EYE_STAND;
@@ -645,7 +705,7 @@ async function main() {
   });
   const poseStat = [0, 0, 0];
   window.__stats = {
-    player: player.state,
+    player: player.state, vehicles: fleet.stats,
     stream: landmarks.stats, tiles: tiles.stats, graphics: graphics.stats, physics: physics.stats, online: online.stats,
     west: { fronts: city.fronts.length, props: west.obstacles.length },
     city: osm.buildings.length, roads: roads.stats, street: street.stats, eave: city.eaveMesh.count,

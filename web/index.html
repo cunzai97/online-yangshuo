@@ -1,40 +1,93 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>网上阳朔 · DEMO</title>
-<style>
-  html, body { margin: 0; padding: 0; overflow: hidden; background: #000; }
-  #hud {
-    position: fixed; left: 14px; top: 12px; color: #fff; z-index: 10;
-    font: 13px/1.7 system-ui, sans-serif; text-shadow: 0 1px 3px rgba(0,0,0,.9);
-    pointer-events: none; user-select: none;
-  }
-  #hud b { font-size: 17px; }
-  #street { color: #ffd98a; }
-  #perf { position:fixed;right:14px;bottom:42px;max-width:80%;padding:10px 14px;color:#ffe9bf;background:#10232bd9;border-radius:8px;z-index:11;font:13px/1.6 monospace;white-space:pre-wrap;pointer-events:none }
-  #quality { color:#ffd98a }
-  #credit {
-    position: fixed; right: 12px; bottom: 8px; color: rgba(255,255,255,.5); z-index: 10;
-    font: 11px system-ui, sans-serif; pointer-events: none;
-  }
-  #lock {
-    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-    background: rgba(6,8,14,.5); color: #fff; z-index: 20; cursor: pointer;
-    font: 16px system-ui, sans-serif;
-  }
-</style>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>网上阳朔 · 漫游西街</title>
+<link rel="stylesheet" href="./ui.css">
 </head>
 <body>
-<div id="hud">
-  <b>网上阳朔 · DEMO</b> <span id="modeName"></span><br>
-  <span id="street"></span><br>
-  点击画面锁定鼠标 · WASD 走动 · Shift 跑 · 空格 跳 · C 蹲 · V 步行/飞行 · 1/2/3 白天/黄昏/夜 · Esc 释放<br>
-  <span id="room"></span> · G 画质（<span id="quality"></span>） · P 性能 · F 第一/第三人称 · 滚轮调镜头 · M 地图（滚轮缩放，点击传送）
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 6 0 0 1 16 0v1"/></symbol>
+    <symbol id="friends" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-8 14-8 14 0M16 5a3.5 3.5 0 0 1 0 7m2 3q4 1 4 5"/></symbol>
+    <symbol id="bike" viewBox="0 0 24 24"><circle cx="5" cy="16" r="4"/><circle cx="19" cy="16" r="4"/><path d="M5 16 9 8l4 8H5m8 0 4-8H9M7 5h3m-2 0 1 3m10 8-3-12h3"/></symbol>
+    <symbol id="scooter" viewBox="0 0 24 24"><circle cx="5" cy="17" r="3"/><circle cx="19" cy="17" r="3"/><path d="M2 14q1-4 7-4l2 5h4l2-5-2-6h-3m3 1h4v3h-3M4 8h5m8 2 2 7"/></symbol>
+    <symbol id="fly" viewBox="0 0 24 24"><path d="m3 10 18-7-7 18-3-8-8-3Zm8 3L21 3"/></symbol>
+    <symbol id="map" viewBox="0 0 24 24"><path d="m2 6 7-3 6 3 7-3v15l-7 3-6-3-7 3zm7-3v15m6 3V6"/></symbol>
+    <symbol id="camera" viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="4"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m2 8 10-5 10 5-10 5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
+    <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9c0-4.5 7-4.5 6.5 0-.3 2.6-3.5 2.2-3.5 5m0 3v.2"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  </defs>
+</svg>
+<div id="lock" role="status">正在装载阳朔山水…</div>
+<div id="hud" hidden>
+  <header>
+    <div class="glass location">
+      <svg viewBox="0 0 44 44" class="seal" aria-hidden="true">
+        <circle cx="22" cy="22" r="21" fill="#ffe3a6"/>
+        <circle cx="29" cy="13" r="5" fill="#e78554"/>
+        <path d="M3 27Q7 24 8 18C11 8 14 14 15 19Q20 5 23 13C26 20 25 23 29 25Q34 11 38 23L41 27Z" fill="#256a61"/>
+        <path d="M6 30Q13 32 22 30T38 30M12 34Q22 36 32 34" stroke="#256a61" fill="none" stroke-width="2"/>
+      </svg>
+      <div><strong>网上阳朔</strong><span id="street">西街</span></div>
+      <button data-key="Time" title="切换时间 · 1 / 2 / 3"><svg><use href="#sun"/></svg><span id="modeName"></span></button>
+    </div>
+    <div class="actions">
+      <button class="glass" data-key="KeyL" title="加入或离开同游房间，同游时共享昼夜"><svg><use href="#friends"/></svg><span id="room"></span><kbd>L</kbd></button>
+      <button class="glass" data-key="KeyI" title="人物 · 改名与换装"><svg><use href="#person"/></svg><span id="myName">人物</span><kbd>I</kbd></button>
+    </div>
+  </header>
+  <div id="toast" class="glass" role="status" hidden></div>
+  <button id="vehicleHint" class="glass" data-key="KeyB" hidden><svg><use href="#bike"/></svg><span></span></button>
+  <div id="motion" class="glass" hidden><strong id="kmh">0</strong> km/h <span>空格刹车</span></div>
+  <div id="guide">点击街景控制视角 <i></i> WASD 移动 <i></i> I 换装 <i></i> Esc 释放鼠标</div>
+  <nav class="glass" aria-label="漫游工具">
+    <button data-key="KeyB" title="走近街边车辆上车，再按一次停车"><svg><use id="travelIcon" href="#bike"/></svg><span id="travel">找车</span><kbd>B</kbd></button>
+    <button data-key="KeyF" title="切换第一、第三人称"><svg><use href="#camera"/></svg><span id="view">第一人称</span><kbd>F</kbd></button>
+    <button data-key="KeyV"><svg><use href="#fly"/></svg><span id="flight">飞行</span><kbd>V</kbd></button>
+    <button data-key="KeyM"><svg><use href="#map"/></svg>地图<kbd>M</kbd></button>
+    <button data-key="KeyG"><svg><use href="#layers"/></svg><span id="quality"></span><kbd>G</kbd></button>
+    <button data-key="KeyH"><svg><use href="#help"/></svg>操作<kbd>H</kbd></button>
+  </nav>
+  <div id="stick" aria-label="拖动控制方向"><i></i></div><button id="touchAction" class="glass">跳跃</button>
+  <div id="credit">© OpenStreetMap contributors · SRTM · Three.js</div>
 </div>
-<div id="credit">地图数据 © OpenStreetMap contributors (ODbL) · 地形 SRTM · Three.js</div>
-<div id="lock">点击进入 网上阳朔 · 西街</div>
+<button id="closeMap" class="glass" hidden>返回漫游 <kbd>M</kbd></button>
+<dialog id="profile" aria-labelledby="profileTitle">
+  <button class="close" aria-label="放弃修改"><svg><use href="#close"/></svg></button>
+  <div class="portrait">
+    <div class="edition">阳 朔 <span>·</span> 旅 行 手 记</div>
+    <div id="model"></div>
+    <div class="rotate">↔　拖动旋转</div>
+    <h3 id="lookName"></h3><div id="lookDesc"></div>
+  </div>
+  <form id="edit">
+    <h2 id="profileTitle">我的人物</h2>
+    <label for="nickname">名称 <small id="count"></small></label>
+    <input id="nickname" type="text" autocomplete="off" spellcheck="false" aria-describedby="nameHint" placeholder="给自己起个名字">
+    <div id="nameHint" aria-live="polite"></div>
+    <h4>换装</h4><div id="outfits" class="choices"></div>
+    <div class="submit"><button type="button" class="cancel">取消</button><button id="saveProfile" type="submit">保存装扮</button></div>
+  </form>
+</dialog>
+<dialog id="helpPanel" aria-labelledby="helpTitle">
+  <button class="close" aria-label="关闭操作说明"><svg><use href="#close"/></svg></button>
+  <h2 id="helpTitle">漫游指南</h2>
+  <dl>
+    <dt>人物</dt><dd><kbd>I</kbd> 改名、换装、选车　<kbd>L</kbd> 加入或离开同游</dd>
+    <dt>视角</dt><dd>点击街景后移动鼠标，<kbd>Esc</kbd> 释放。<kbd>F</kbd> 切换视角，滚轮调远近</dd>
+    <dt>步行</dt><dd><kbd>WASD</kbd> 移动　<kbd>Shift</kbd> 跑　<kbd>空格</kbd> 跳　<kbd>C</kbd> 蹲</dd>
+    <dt>骑行</dt><dd><kbd>B</kbd> 走近街边的车上车，再按一次原地停车。<kbd>W/S</kbd> 前进或倒车　<kbd>A/D</kbd> 转向　<kbd>空格</kbd> 刹车</dd>
+    <dt>飞行</dt><dd><kbd>V</kbd> 起飞或落地　<kbd>Q/E</kbd> 降低或升高</dd>
+    <dt>地图</dt><dd><kbd>M</kbd> 开关地图，滚轮缩放，点击道路传送</dd>
+    <dt>光影</dt><dd><kbd>1/2/3</kbd> 白天、黄昏、夜晚，房间内共享</dd>
+    <dt>画面</dt><dd><kbd>G</kbd> 切换画质　<kbd>P</kbd> 查看本机性能</dd>
+  </dl>
+  <p>触屏可拖动街景看四周，用左侧摇杆移动。靠近车辆后点「上车」。</p>
+</dialog>
 <script type="module" src="./main.ts"></script>
 </body>
 </html>

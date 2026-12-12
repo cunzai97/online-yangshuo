@@ -66,12 +66,10 @@ export function makeGraphics(scene: THREE.Scene, camera: THREE.PerspectiveCamera
     }
   }
   void setTier(tier);
-  addEventListener('keydown', e => {
-    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.code === 'KeyG') void setTier((tier + 1) % tiers.length);
-    if (e.code === 'KeyP') showPanel(panel.hidden);
-  });
-  document.addEventListener('visibilitychange', () => { last = elapsed = frames = smooth = 0; });
+  const cycle = () => { void setTier((tier + 1) % tiers.length); };
+  const togglePanel = () => showPanel(panel.hidden);
+  const pause = () => { last = elapsed = frames = smooth = 0; };
+  document.addEventListener('visibilitychange', pause);
   function draw() {
     const now = performance.now();
     if (last) { elapsed += now - last; frames++; }
@@ -97,5 +95,5 @@ export function makeGraphics(scene: THREE.Scene, camera: THREE.PerspectiveCamera
     stats.calls = renderer.info.render.calls;
     stats.triangles = renderer.info.render.triangles;
   }
-  return {renderer, draw, resize, stats};
+  return {renderer, draw, resize, stats, cycle, togglePanel, pause};
 }

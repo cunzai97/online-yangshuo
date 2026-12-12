@@ -1,8 +1,69 @@
 import * as THREE from 'three';
 import { hash, lerp, clamp, mergeGeos } from './util.ts';
+import { findSpawn, makeCollision, type VehicleSite, type World } from './world.ts';
 
 const TOWN_X = [3200, 6800], TOWN_Z = [-5200, -1200];
 const inTown = (x, z) => x >= TOWN_X[0] && x <= TOWN_X[1] && z >= TOWN_Z[0] && z <= TOWN_Z[1];
+
+// 离线生成同一份初始车位给浏览器和房间服务。编号只由道路快照及点位顺序决定。
+export function vehicleSites(osm: World, roads: ReturnType<typeof import('./roads.ts').prepareRoads>) {
+  const sites: VehicleSite[] = [];
+  const { blocked } = makeCollision(osm.buildings);
+  const spawn = findSpawn(osm, blocked);
+  function clear(x: number, z: number, yaw: number, margin: number) {
+    if (sites.some(v => (v.x-x)**2 + (v.z-z)**2 < 2.25**2)) return false;
+    const y = roads.surfaceAt(x,z);
+    for (const d of [-.5, 0, .7]) {
+      const a = x - Math.sin(yaw)*d, b = z - Math.cos(yaw)*d;
+      if (blocked(a,b,margin) || Math.abs(roads.surfaceAt(a,b)-y) > .25) return false;
+    }
+    return true;
+  }
+  function add(kind: VehicleSite['kind'], x: number, z: number, yaw: number) {
+    sites.push({ id:sites.length, kind, x:+x.toFixed(3), z:+z.toFixed(3), yaw:+yaw.toFixed(5) });
+  }
+  function pair(x: number, z: number, yaw: number, side: number) {
+    const sin = Math.sin(yaw), cos = Math.cos(yaw);
+    // 微向街心偏转，让第一辆起步时能绕开前面停着的第二辆。
+    const angle = yaw + Math.sign(side)*.35;
+    const ax = x + side*cos, az = z - side*sin;
+    const bx = ax - 2.8*sin, bz = az - 2.8*cos;
+    // 步行街两侧店面还要摆放桌椅，预留 1.5 米外摆空间。
+    if (!clear(ax,az,angle,2) || !clear(bx,bz,angle,2)) return;
+    add('bike',ax,az,angle);
+    add('scooter',bx,bz,angle);
+  }
+  pair(spawn.x - 4*Math.sin(spawn.yaw), spawn.z - 4*Math.cos(spawn.yaw), spawn.yaw, 1.7);
+  for (const line of osm.ped) {
+    let next = 35;
+    for (let i=1; i<line.length; i++) {
+      const [x,,z] = line[i-1], dx = line[i][0]-x, dz = line[i][2]-z;
+      const len = Math.hypot(dx,dz);
+      for (; next <= len; next += 65) {
+        if (next < 3 || next+4 > len) continue;
+        const a = x + dx*next/len, b = z + dz*next/len;
+        if (Math.hypot(a-spawn.x,b-spawn.z)>20) pair(a,b,Math.atan2(-dx,-dz),-1.95);
+      }
+      next -= len;
+    }
+  }
+  // 普通街道沿用原来的路边车辆分布，朝向改为沿路，车头沿模型局部 -Z。
+  for (const s of roads.segs) {
+    if (s.ped || s.minor || s.tier > 3 || !inTown((s.x0+s.x1)/2,(s.z0+s.z1)/2)) continue;
+    const k = Math.floor(s.d0 / 7);
+    if (hash(s.ri * 5.1 + k * 2.3) > .42) continue;
+    const t = (k * 7 + 2 - s.d0) / (s.d1 - s.d0 || 1);
+    if (t < 0 || t > 1) continue;
+    const side = hash(s.ri * 3.3 + k) > .5 ? 1 : -1;
+    const offset = side*(s.hw + .85);
+    const x = lerp(s.x0,s.x1,t) + lerp(s.oxA,s.oxB,t)*offset;
+    const z = lerp(s.z0,s.z1,t) + lerp(s.ozA,s.ozB,t)*offset;
+    const yaw = Math.atan2(-side*(s.x1-s.x0),-side*(s.z1-s.z0));
+    if (Math.hypot(x-spawn.x,z-spawn.z)<12 || roads.onAsphalt(x,z,s) || !clear(x,z,yaw,.5)) continue;
+    add(hash(s.ri + k*1.7) < .5 ? 'bike' : 'scooter',x,z,yaw);
+  }
+  return sites;
+}
 
 // 折线按固定步长重采样, 同时算出切向/法向, 方便按距离取值
 function resample(raw, step) {
@@ -45,7 +106,6 @@ export function buildStreet(osm: import("./world.ts").World, ground: import("./w
   const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
   const up = new THREE.Vector3(0, 1, 0), pos = new THREE.Vector3(), scl = new THREE.Vector3(), col = new THREE.Color();
   const T = (x, y, z) => new THREE.Matrix4().makeTranslation(x, y, z);
-  const R = (ax, ay, az) => new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(ax, ay, az));
 
   // ---------------- 步行街灯笼串 ----------------
   const pedLines = (osm.ped || []).filter((l) => l && l.length >= 2).map((l) => resample(l, 2));
@@ -277,48 +337,8 @@ export function buildStreet(osm: import("./world.ts").World, ground: import("./w
   wireGeo2.setAttribute('position', new THREE.Float32BufferAttribute(wireV2, 3));
   if (wireV2.length) meshes.push(new THREE.LineSegments(wireGeo2, new THREE.LineBasicMaterial({ color: 0x161616 })));
 
-  // ---------------- 路边电动车 ----------------
-  const bikes = [];
-  for (const s of roads.segs) {
-    if (s.ped || s.minor || s.tier > 3) continue;
-    if (!inTown((s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2)) continue;
-    const k = Math.floor(s.d0 / 7);
-    if (hash(s.ri * 5.1 + k * 2.3) > 0.42) continue;
-    const t = (k * 7 + 2 - s.d0) / (s.d1 - s.d0 || 1);
-    if (t < 0 || t > 1) continue;
-    const side = hash(s.ri * 3.3 + k) > 0.5 ? 1 : -1;
-    const ox = lerp(s.oxA, s.oxB, t) * side, oz = lerp(s.ozA, s.ozB, t) * side;
-    const o = s.hw + 0.85;
-    const x = lerp(s.x0, s.x1, t) + ox * o, z = lerp(s.z0, s.z1, t) + oz * o;
-    if (onAsphalt(x, z, s) || (blocked && blocked(x, z, 0.5))) continue;
-    const y = surfaceAt(x, z);
-    bikes.push([x, y, z, Math.atan2(-oz, ox) + (hash(s.ri + k * 1.7) - 0.5) * 0.5]);
-  }
-  const bikeGeo = mergeGeos([
-    { geo: new THREE.CylinderGeometry(0.3, 0.3, 0.08, 14), m: R(Math.PI / 2, 0, 0).premultiply(T(0.56, 0.3, 0)), c: [0.1, 0.1, 0.11] },
-    { geo: new THREE.CylinderGeometry(0.3, 0.3, 0.08, 14), m: R(Math.PI / 2, 0, 0).premultiply(T(-0.56, 0.3, 0)), c: [0.1, 0.1, 0.11] },
-    { geo: new THREE.BoxGeometry(0.95, 0.2, 0.3), m: T(0, 0.52, 0), c: [1, 1, 1] },
-    { geo: new THREE.BoxGeometry(0.34, 0.09, 0.26), m: T(-0.3, 0.74, 0), c: [0.13, 0.13, 0.14] },
-    { geo: new THREE.BoxGeometry(0.07, 0.62, 0.07), m: R(0, 0, -0.22).premultiply(T(0.44, 0.78, 0)), c: [0.2, 0.2, 0.21] },
-    { geo: new THREE.BoxGeometry(0.06, 0.06, 0.52), m: T(0.5, 1.06, 0), c: [0.12, 0.12, 0.13] },
-    { geo: new THREE.BoxGeometry(0.36, 0.34, 0.36), m: T(-0.66, 0.82, 0), c: [0.92, 0.86, 0.5] },
-  ]);
-  const bikeMesh = new THREE.InstancedMesh(bikeGeo,
-    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.15 }), Math.max(1, bikes.length));
-  const BIKES = [0x2f6fb5, 0xb5372f, 0xdedcd6, 0x3d8a5c, 0x2a2d33, 0xd8a02e, 0x7a4f9a];
-  bikes.forEach(([x, y, z, az], i) => {
-    q.setFromAxisAngle(up, az);
-    mtx.compose(pos.set(x, y, z), q, scl.set(1, 1, 1));
-    bikeMesh.setMatrixAt(i, mtx);
-    bikeMesh.setColorAt(i, col.setHex(BIKES[Math.floor(hash(i * 4.1) * BIKES.length)]));
-  });
-  bikeMesh.count = bikes.length;
-  bikeMesh.instanceMatrix.needsUpdate = true;
-  if (bikeMesh.instanceColor) bikeMesh.instanceColor.needsUpdate = true;
-  if (bikes.length) meshes.push(bikeMesh);
-
   return {
-    meshes, update, lanMat, poolMat, lanMesh, bikeMesh, poleMesh, poleSpots,
-    stats: { lanterns: lanterns.length, npcs: N, poles: poles.length, bikes: bikes.length },
+    meshes, update, lanMat, poolMat, lanMesh, poleMesh, poleSpots,
+    stats: { lanterns: lanterns.length, npcs: N, poles: poles.length, bikes: osm.vehicles.length },
   };
 }

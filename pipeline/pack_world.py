@@ -49,6 +49,7 @@ def bake(tmp):
     n = terrain['rows'] * terrain['cols']
     heights = b''.join(struct.pack(f'<{n}f', *terrain.pop(k)) for k in ('h', 'h0'))
     osm = json.loads((tmp / 'city.json').read_bytes())
+    (OUT / 'world' / 'vehicles.json').write_bytes(encode(osm['vehicles']))
     # 来源街名项还带有海拔和道路分类，HUD 和地图只显示名称。
     osm['street'] = {k: v[0] if isinstance(v, list) else v for k, v in osm['street'].items()}
     meta = encode(dict(terrain=terrain, osm=osm, content=json.loads((SOURCE / 'content.json').read_bytes())))

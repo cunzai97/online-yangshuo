@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
@@ -6,6 +6,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { WebSocketServer, WebSocket } from 'ws';
 
+const sites = JSON.parse(readFileSync('dist/world/vehicles.json', 'utf8'));
 const app = new Hono();
 app.get('/health', c => c.json({ok: true}));
 app.use('*', serveStatic({root: './dist', precompressed:true}));
@@ -29,18 +30,41 @@ function send(ws, data) {
     ws.send(JSON.stringify(data));
   }
 }
+const validPosition = ({x,y,z,yaw}) => [x,y,z,yaw].every(n => Number.isFinite(n) && Math.abs(n) < 50000);
+const distance = (a,b) => Math.hypot(a.x-b.x, a.z-b.z);
 wss.on('connection', (ws, req) => {
   const name = new URL(req.url, 'http://localhost').searchParams.get('room');
   if (!name || !/^[\p{L}\p{N}_-]{1,32}$/u.test(name)) return ws.close(1008, 'invalid room');
-  const peers = rooms.get(name) || new Map();
+  // 每个房间只保存被用过的车，未动过的停车位共用离线底图。
+  const room = rooms.get(name) || {peers:new Map(), vehicles:new Map()};
+  const {peers, vehicles} = room;
   if (peers.size >= 16) return ws.close(1008, 'room full');
-  rooms.set(name, peers);
+  rooms.set(name, room);
   const id = randomUUID();
-  const broadcast = msg => {
-    for (const peer of peers.values()) if (peer !== ws) send(peer, msg);
+  let mounted = null;
+  const broadcast = (msg, includeSelf = false) => {
+    for (const peer of peers.values()) if (includeSelf || peer !== ws) send(peer, msg);
   };
-  send(ws, {type:'hello', id, light:read.get(name)?.light || 'dusk'});
-  for (const peer of peers.values()) if (peer.pose) send(ws, peer.pose);
+  function pose({x,y,z,yaw}, walk) {
+    const first = !ws.pose;
+    ws.pose = {type:'pose', id, x,y,z,yaw,walk, vehicle:mounted?.id ?? null,
+      ride:mounted ? sites[mounted.id].kind : 'walk'};
+    broadcast(ws.pose);
+    if (first && ws.profile) broadcast(ws.profile);
+  }
+  function park() {
+    if (!mounted) return;
+    mounted.rider = null;
+    broadcast({type:'vehicle',vehicle:mounted},true);
+    mounted = null;
+  }
+  const deny = reason => send(ws,{type:'denied',reason});
+  send(ws, {type:'hello', id, light:read.get(name)?.light || 'dusk', vehicles:[...vehicles.values()]});
+  for (const peer of peers.values()) {
+    if (!peer.pose) continue;
+    send(ws, peer.pose);
+    if (peer.profile) send(ws, peer.profile);
+  }
   peers.set(id, ws);
   ws.missed = 0;
   ws.on('pong', () => { ws.missed = 0; });
@@ -54,18 +78,51 @@ wss.on('connection', (ws, req) => {
     if (message?.type === 'light' && ['day','dusk','night'].includes(message.light)) {
       if (read.get(name)?.light !== message.light) save.run(name, message.light);
       broadcast({type:'light', light:message.light});
+    } else if (message?.type === 'profile') {
+      const {outfit} = message;
+      const nickname = typeof message.name === 'string' ? message.name.trim() : '';
+      if (!/^[\p{L}\p{N} _·-]{1,12}$/u.test(nickname) || !Number.isInteger(outfit) || outfit < 0 || outfit > 3) return;
+      if (ws.profile?.name === nickname && ws.profile.outfit === outfit) return;
+      ws.profile = {type:'profile', id, name:nickname, outfit};
+      // 客户端按首个位置创建角色，资料只在创建后和变更时发送。
+      if (ws.pose) broadcast(ws.profile);
+    } else if (message?.type === 'mount') {
+      const key = message.vehicle;
+      if (!Number.isInteger(key) || !sites[key] || !validPosition(message)) return deny('车辆不可用');
+      if (mounted) return deny('请先下车');
+      const car = vehicles.get(key) || sites[key];
+      if (car.rider) return deny('这辆车已经有人骑了');
+      // 位置每秒发送十次，使用按键当时的位置判距，限制它与最近一次步行位置的偏差。
+      if (distance(message,car) > 2.4 || (ws.pose && (!ws.pose.walk || distance(message,ws.pose) > 1.5))) {
+        return deny('请走近车辆再上车');
+      }
+      mounted = {id:key, x:car.x, z:car.z, yaw:car.yaw, rider:id};
+      vehicles.set(key,mounted);
+      broadcast({type:'vehicle',vehicle:mounted},true);
+      pose({...mounted, y:message.y},true);
+    } else if (message?.type === 'park') {
+      if (!mounted || mounted.id !== message.vehicle) return deny('你没有骑这辆车');
+      // 保留刹车到下车之间尚未发送的最后一段路，传送则留在上次骑行位置。
+      const position = validPosition(message) && distance(mounted,message) <= 3 ? message : ws.pose;
+      const {x,z,yaw} = position;
+      Object.assign(mounted,{x,z,yaw});
+      park();
+      pose(position,true);
     } else if (message?.type === 'pose') {
-      const {x,y,z,yaw,walk} = message;
-      if (![x,y,z,yaw].every(n => Number.isFinite(n) && Math.abs(n) < 50000) || typeof walk !== 'boolean') return;
+      const {x,z,yaw,walk,vehicle = null} = message;
+      if (!validPosition(message) || typeof walk !== 'boolean') return;
+      if (vehicle !== null && mounted?.id !== vehicle) return;
       const now = performance.now();
-      if (now - lastMove < 50) return;
+      if (mounted && (!walk || vehicle === null)) park();
+      else if (now - lastMove < 50) return;
       lastMove = now;
-      ws.pose = {type:'pose', id, x,y,z,yaw,walk};
-      broadcast(ws.pose);
+      if (mounted) Object.assign(mounted,{x,z,yaw});
+      pose(message,walk);
     }
   });
   ws.on('close', () => {
     peers.delete(id);
+    park();
     broadcast({type:'leave', id});
     if (!peers.size) rooms.delete(name);
   });

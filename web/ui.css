@@ -1,0 +1,141 @@
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+:root {font:14px/1.5 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:#163d3a;--green:#126858;--cream:#fffaf0;--sun:#ffd48c}
+body {margin:0;overflow:hidden;background:#142e31;user-select:none}
+body>canvas {display:block;touch-action:none}
+button,input {font:inherit;color:inherit}
+button {cursor:pointer;background:none;border:0;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;transition:background .14s,color .14s}
+button:focus-visible,input:focus {outline:3px solid #dfa246;outline-offset:2px}
+button:disabled {opacity:.45;cursor:default}
+button svg {height:19px;width:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+kbd {display:inline-block;min-width:19px;text-align:center;border:1px solid #ffffff47;border-radius:5px;font:600 11px/17px system-ui;padding:0 4px;color:#ffe3aa}
+.glass,#guide,#perf {border:1px solid #ebf9eb40;box-shadow:0 4px 16px #0b1e222e;background:rgba(12,36,39,.9);border-radius:15px;color:#fffaf0}
+#lock {position:fixed;inset:0;z-index:50;display:grid;place-items:center;color:var(--cream);background:radial-gradient(ellipse at 50% 20%,#36655b,#142e31);letter-spacing:2px;padding:20px}
+#hud {position:fixed;inset:0;pointer-events:none;z-index:10}
+#hud button,#stick {pointer-events:auto}
+header,.actions,nav,.location,.submit {display:flex;align-items:center}
+header {justify-content:space-between;padding:18px 20px;gap:8px}
+.actions {gap:9px}
+.location {padding:9px 12px;gap:10px}
+.location strong {font:700 18px/1.2 "Songti SC",serif;letter-spacing:2px}
+#street {display:block;font-size:12px;color:#d1dfd6}
+.seal {width:41px;height:41px}
+.location button {padding:8px 2px 8px 13px;border-left:1px solid #fff3;color:var(--sun)}
+.actions button {padding:11px 15px}
+#myName,#room,#street {text-overflow:ellipsis;overflow:hidden;white-space:nowrap;max-width:19vw}
+#myName,#room {max-width:min(17vw,175px)}
+[data-key="KeyI"] svg,[data-key="KeyL"] svg {color:#9fe4cc}
+#hud button:hover,#closeMap:hover {background:#245350;color:var(--sun)}
+#toast,#guide,nav,#closeMap {position:fixed;left:50%;transform:translateX(-50%)}
+#toast {top:14%;padding:11px 18px;text-align:center;max-width:90vw;color:var(--sun)}
+#guide {bottom:94px;display:flex;align-items:center;gap:10px;padding:6px 14px;white-space:nowrap;background:#0a1c20b8;font-size:12px;border:none}
+#guide i {width:3px;height:3px;border-radius:50%;background:var(--sun)}
+nav {bottom:26px;gap:1px;padding:5px;max-width:99vw}
+nav button {padding:11px 14px;border-radius:10px}
+nav svg {color:#ffdc9d}
+#motion {position:fixed;bottom:92px;left:20px;padding:9px 15px;line-height:1;font-size:12px}
+#motion strong {font-size:22px;color:var(--sun);font-variant-numeric:tabular-nums}
+#motion span {margin-left:12px;opacity:.8}
+#perf {position:fixed;right:15px;top:88px;max-width:80%;padding:10px 14px;color:#ffe9bf;z-index:11;font:12px/1.6 monospace;white-space:pre-wrap;pointer-events:none}
+#credit {position:absolute;bottom:5px;right:12px;color:#fff9;font-size:10px;text-shadow:0 1px 3px #000}
+#closeMap {z-index:31;padding:11px 17px;bottom:20px}
+#touchAction,#stick {display:none}
+dialog {position:fixed;max-height:94dvh;width:min(810px,95vw);max-width:none;border:0;padding:0;background:var(--cream);color:inherit;border-radius:24px;box-shadow:0 24px 112px #08191973;overscroll-behavior:contain}
+dialog::backdrop {background:#061e25a3}
+.close {position:absolute;top:17px;right:17px;width:33px;height:33px;border-radius:50%;background:#eaece2;color:#375b53;z-index:1}
+.close:hover,.cancel:hover {background:#dde5d9}
+h2,h3,h4,p,dl,dd {margin:0}
+h2,h3 {font:700 26px/1.3 "Songti SC","STSong",serif;letter-spacing:2px}
+#profile[open] {display:grid;grid-template-columns:42% 58%}
+.portrait {background:linear-gradient(#d6ece5,#ffebbf 68%);position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;isolation:isolate;padding:22px 10px 32px}
+.portrait::before {content:"";position:absolute;inset:0;z-index:-1;background:url("./hills.svg") center/cover}
+.edition {font:600 14px "Songti SC",serif;color:#316759;letter-spacing:3px;padding:10px 0}
+.edition span {color:#bf6637}
+#model {width:100%;height:308px;max-height:53vh;cursor:grab;touch-action:none;position:relative;margin:auto}
+#model:active {cursor:grabbing}
+#model canvas {position:absolute;inset:0;width:100%;height:100%;object-fit:contain;transform:scaleY(-1)}
+.rotate {font-size:12px;color:#35534d;background:#fff8e9b8;padding:4px 12px;border-radius:18px;margin-top:-11px}
+.portrait h3 {margin:21px 0 7px;color:#fffbed;font-size:24px}
+#lookDesc {color:#d8ece4;font-size:13px;text-align:center}
+#edit {padding:30px 32px;align-self:center}
+#vehicleHint {position:fixed;transform:translate(-50%,-100%);background:#113c3af2;border-color:#ffdc9d99;border-radius:12px;padding:6px 10px;color:var(--sun);font-size:13px;font-weight:600}
+#vehicleHint::after {content:"";position:absolute;top:100%;border:6px solid transparent;border-top-color:#ffdc9d}
+#vehicleHint svg {height:17px;width:17px}
+#vehicleHint.ready,nav .ready {background:#ffe1a6;color:#153f37}
+#vehicleHint.ready:hover,nav .ready:hover {color:#ffe1a6;background:#18433c}
+nav .ready kbd,nav .ready svg {color:inherit;border-color:#35544970}
+@media(pointer:coarse){#vehicleHint {padding:9px 12px}}
+#edit h2 {margin-bottom:19px}
+label,h4 {display:block;font-size:14px;font-weight:650;margin-bottom:8px}
+h4 {margin-top:15px}
+#count {float:right;font-weight:400;color:#60776d}
+input {display:block;background:#fffdf8;border:1px solid #c9d6ca;border-radius:10px;width:100%;padding:10px 13px;user-select:text;font-size:16px}
+#nameHint {font-size:12px;color:#5f776e;margin-top:5px}
+#nameHint.error {color:#aa3524}
+.choices {display:grid;gap:8px;grid-template-columns:1fr 1fr}
+.choices button,.submit button {border-radius:11px;min-height:47px;font-size:14px;border:1px solid #d6ded3;position:relative}
+#outfits button {justify-content:start;padding:7px 9px;gap:9px}
+#outfits svg {width:35px;height:35px;stroke:none}
+.choices button:hover {background:#eff3e9}
+.choices button[aria-pressed=true] {background:#e1f1e6;color:#095e4c;border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green);font-weight:650}
+#outfits [aria-pressed=true]::after {content:"✓";margin-left:auto}
+.submit {gap:10px;margin-top:24px}
+.submit button {padding:0 20px}
+#saveProfile {background:var(--green);color:white;flex:1;font-weight:600;border:none}
+#saveProfile:hover {background:#094c43}
+#helpPanel {padding:30px 34px;width:min(525px,94vw)}
+dl {display:grid;grid-template-columns:auto 1fr;gap:12px 18px;margin:22px 0}
+dt {font-weight:650}
+dd {line-height:1.8}
+dd kbd {color:var(--green);border-color:#bed2c5;background:#edf2e8;font-size:12px;line-height:20px}
+#helpPanel p {color:#62756f;font-size:13px}
+@media(max-width:900px){
+  header {padding:12px}.actions {gap:5px}
+  nav button {padding:10px 11px;font-size:13px}
+  #hud kbd {display:none}
+  #motion span {display:none}
+  #edit {padding:25px 21px}
+}
+@media(pointer:coarse),(max-width:650px) {
+  #guide {display:none}
+  nav {bottom:max(16px,env(safe-area-inset-bottom));width:max-content}
+  nav button {flex-direction:column;gap:4px;font-size:11px;padding:6px;min-width:min(14vw,75px)}
+  #credit {font-size:8px;bottom:2px}
+  .actions button {padding:10px 8px;gap:4px;font-size:12px}
+  #myName,#room {max-width:15vw}
+  .location {padding:7px 9px;gap:6px}.location strong {font-size:15px;letter-spacing:0}
+  .seal {display:none}.location button {font-size:12px;padding-left:7px}
+  .location button svg {display:none}
+  #toast {top:78px;white-space:nowrap;font-size:12px}
+}
+@media(pointer:coarse) {
+  #stick,#touchAction {display:grid;place-items:center;position:fixed;bottom:102px;border-radius:50%;touch-action:none}
+  #stick {left:21px;width:104px;height:104px;background:#1438396b;border:1px solid #fff7}
+  #stick i {width:43px;height:43px;background:#ffefd6db;border-radius:50%;pointer-events:none}
+  #touchAction {right:24px;width:62px;height:62px}
+  #motion {bottom:176px;left:auto;right:18px}
+}
+@media(max-width:720px){
+  #profile[open] {display:block}
+  .portrait {padding:10px 12px 16px}
+  .edition {display:none}
+  #model {height:clamp(135px,24dvh,240px)}
+  .portrait::before {background-size:100% 100%}
+  .portrait h3 {font-size:18px;margin:6px 0 2px}
+  .rotate {position:absolute;left:12px;top:25px;font-size:10px}
+  #edit {padding:16px}
+  #edit h2 {font-size:20px;margin-bottom:8px}
+  #outfits button {font-size:13px;gap:6px}
+  #outfits svg {width:25px;height:25px}
+  h4 {margin-top:10px}
+  .choices button {min-height:40px}
+  .submit {margin-top:15px}
+}
+@media(max-height:520px){
+  #guide {display:none}
+  #model {max-height:none}
+  #motion {bottom:84px}
+  .actions button,.location {padding:6px 9px}
+  .seal {display:none}
+  #toast {top:72px}
+}

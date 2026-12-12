@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="540" viewBox="0 0 360 540" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#c4e6de"/><stop offset=".5" stop-color="#fff2cc"/><stop offset="1" stop-color="#e4b37b"/>
+    </linearGradient>
+    <linearGradient id="river" x2="0" y2="1">
+      <stop stop-color="#98c7b4"/><stop offset=".42" stop-color="#438a80"/><stop offset=".77" stop-color="#195854"/><stop offset="1" stop-color="#134543"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H360V400H0z"/>
+  <circle cx="264" cy="132" r="40" fill="#ffbb76"/>
+  <path fill="#fff9db" opacity=".7" d="M360 159H212l58-5 22-8 16 2 12-5 40 2zM0 121h123l-46-5-10-5-20 1-9-3-38 3z"/>
+  <path fill="#99c5b5" d="M0 177q26-57 44 3t29 53q12-2 21-47c8-48 34-43 43-15l14 51 76 43q10-82 34-69c20-81 47-10 51 8l48 59v117H0z"/>
+  <path fill="#629f92" d="M0 142q33 2 40 86c7 41 19 33 27 76 27-2 13-91 59-46l71 61 79-47c4-25 10-61 25-61q25-109 59-90v266H0z"/>
+  <path fill="#387e75" d="M0 249q27 32 43 68l50 13 54 21 88-2 63-20q32-41 36-58t26-34v159H0z"/>
+  <path fill="url(#river)" d="M0 350H360V540H0z"/>
+  <path fill="#1d5852" d="m0 284 31 44 75 23L0 363zm360 26-15 4-14 17-53 19 82 4z"/>
+  <g fill="none" stroke-linecap="round">
+    <path stroke="#fff2cf" opacity=".6" d="M19 377h41m-18 6h50m194-16h42m-22 7h42M11 415h65m241-9h34m-98 11h65"/>
+    <path stroke="#41746b" stroke-width="1.6" d="M64 86q8 0 11 5 2-6 10-6m7 16q5 0 7 4 1-4 6-4"/>
+  </g>
+</svg>

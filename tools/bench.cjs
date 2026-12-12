@@ -8,6 +8,7 @@ const views = {
   shopday: '?mode=day&cam=4110.2,-3167.8,2.2,0.46,0.09',
   shopnight: '?mode=night&cam=4110.2,-3167.8,2.2,0.46,0.09',
   street: '?mode=dusk',
+  third: '?mode=day&view=third',
   aerial: '?mode=day&cam=4150,-2480,420,0,-0.58',
   night: '?mode=night&cam=4110,-3168,3,0.777,-0.05',
   route: '?mode=dusk&cam=3870,-2916,22,0,-0.28',
@@ -161,12 +162,13 @@ async function measure(browser, name) {
 
 (async () => {
   assert(out && (!CASE || Object.hasOwn(views, CASE)) && Number.isInteger(frames) && frames > 0,
-    '用法: [CASE=shopday|shopnight|street|aerial|night|route] [FRAMES=24] node tools/bench.cjs 输出目录 [基线目录]');
+    '用法: [CASE=shopday|shopnight|street|third|aerial|night|route] [FRAMES=24] node tools/bench.cjs 输出目录 [基线目录]');
   fs.mkdirSync(out, { recursive: true });
   if (baseline) assert.notEqual(fs.realpathSync(out), fs.realpathSync(baseline), '不能覆盖基线');
   const args = SHOT_GL === 'swift' ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [];
   const browser = await chromium.launch({ executablePath: CHROMIUM, args });
-  const cases = CASE ? [CASE] : Object.keys(views);
+  // 旧版六场景基线不含人物，第三人称单独按需运行。
+  const cases = CASE ? [CASE] : Object.keys(views).filter(name => name !== 'third');
   try {
     for (const name of cases) await measure(browser, name);
   } finally {

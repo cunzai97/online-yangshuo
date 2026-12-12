@@ -2,6 +2,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { prepareRoads } from '../web/js/roads.ts';
 import { makeGround } from '../web/js/terrain.ts';
+import { vehicleSites } from '../web/js/street.ts';
 
 const read = name => JSON.parse(readFileSync('web/world/' + name + '.json', 'utf8'));
 const osm = read('osm');
@@ -69,8 +70,10 @@ function supplement() {
 }
 supplement();
 const out = process.argv[2];
+const roads = prepareRoads(osm, makeGround(read('terrain')), true);
+osm.vehicles = vehicleSites(osm, roads);
 writeFileSync(out + '/city.json', JSON.stringify(osm));
-const { walk, curb, mark } = prepareRoads(osm, makeGround(read('terrain')), true);
+const { walk, curb, mark } = roads;
 for (const [name, bag] of Object.entries({walk, curb, mark})) {
   const stride = bag.col ? 11 : 8;
   const data = new Float32Array(bag.pos.length / 3 * stride);
