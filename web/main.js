@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { makePlayer } from './js/player.js';
 import { hash, lerp } from './js/util.js';
 import { makeGround, buildTerrain } from './js/terrain.js';
 import { buildCity } from './js/city.js';
@@ -253,7 +254,13 @@ async function main() {
     }
   };
   addEventListener('wheel', (e) => {
-    if (!mapOpen) return;
+    if (!mapOpen) {
+      if (mode === 'walk') {
+        e.preventDefault();
+        player.scroll(e.deltaY * (e.deltaMode ? 32 : 1));
+      }
+      return;
+    }
     e.preventDefault();
     mapZoom = clampZoom(mapZoom * Math.exp(e.deltaY * 0.0012));
   }, { passive: false });
@@ -497,6 +504,7 @@ async function main() {
   }
 
   const params = new URLSearchParams(location.search);
+  const player = makePlayer(scene, roads.surfaceAt, blocked, params.get('view') === 'third');
   if (params.get('cam')) {
     const [a, b, c2, d, e] = params.get('cam').split(',').map(Number);
     px = a; pz = b; mode = 'fly';
@@ -524,6 +532,8 @@ async function main() {
   });
   addEventListener('keydown', (e) => {
     keys[e.code] = true;
+    if (e.repeat) return;
+    if (e.code === 'KeyF' && mode === 'walk' && !mapOpen) player.state.third = !player.state.third;
     if (e.code === 'KeyV') toggleMode();
     if (e.code === 'KeyM') setMap(!mapOpen);
     if (e.code === 'Digit1') setMode('day');
@@ -534,6 +544,7 @@ async function main() {
   function toggleMode() {
     if (mode === 'walk') {
       mode = 'fly';
+      player.hide();
       camera.position.set(px, groundY(px, pz) + 130, pz);
       startYaw = yawW;
       viewYaw = startYaw; viewPitch = flyPitch;
@@ -571,6 +582,7 @@ async function main() {
       if (keys.KeyD || keys.ArrowRight) { mx += rx; mz += rz; }
       const ml = Math.hypot(mx, mz);
       const moving = ml > 0;
+      const lastX = px, lastZ = pz;
       // 松键时目标必须是 0: 曾经无条件 lerp 到 walk 速度, 与减速互相打架,
       // 平衡点 0.49 m/s —— 松手后角色永远停不下来
       const target = moving ? (crouch ? SPD_CROUCH : run ? SPD_RUN : SPD_WALK) : 0;
@@ -607,6 +619,7 @@ async function main() {
         viewPitch + Math.sin(walkPhase * 2) * 0.006 + Math.sin(bt * 1.5) * 0.0022 * idle,
         viewYaw + Math.sin(bt * 1.05) * 0.0016 * idle,
         sway * 0.5);
+      player.update(camera, dt, bt, px, pz, viewYaw, viewPitch, px-lastX, pz-lastZ, jumpOff, vy, crouch, landDip);
       const fovT = 68 + 6 * Math.min(1, Math.max(0, (speedCur - SPD_WALK) / (SPD_RUN - SPD_WALK))) - (crouch ? 2 : 0);
       fovCur = lerp(fovCur, fovT, 1 - Math.exp(-5 * dt));
       if (Math.abs(camera.fov - fovCur) > 0.01) { camera.fov = fovCur; camera.updateProjectionMatrix(); }
@@ -678,6 +691,7 @@ async function main() {
   });
   const poseStat = [0, 0, 0];
   window.__stats = {
+    player: player.state,
     stream: landmarks.stats,
     city: osm.buildings.length, roads: roads.stats, street: street.stats, eave: city.eaveMesh.count,
     spawn: [Math.round(px), Math.round(pz), +yawW.toFixed(3)], pose: poseStat,
