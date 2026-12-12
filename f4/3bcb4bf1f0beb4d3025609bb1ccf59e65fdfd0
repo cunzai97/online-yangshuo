@@ -78,6 +78,7 @@ web/js/roads.ts
   s_bebc17947f87c3::t_eee5a021196508 82,134-135
   s_bebc17947f87c3::t_669c50707cb1ac 5,404-405
   s_bebc17947f87c3::t_b555a3a250109c 3-4,462
+  s_bebc17947f87c3::t_944828eb0a07cf 312
 web/js/physics.ts
   s_f1e7fb568341af::t_e42a74dea594d9 3-11
 web/js/shopShell.ts
@@ -238,6 +239,7 @@ web/js/player.ts
     "t_873bce52db2dac": 3,
     "t_8cd561460bea85": 6,
     "t_8fcce3be7b9a71": 1,
+    "t_944828eb0a07cf": 4,
     "t_952c63ab745c80": 3,
     "t_9673bf86d2d776": 3,
     "t_999a7c2419c3d9": 6,
@@ -255,6 +257,7 @@ web/js/player.ts
     "t_c45f7ba9337ce6": 6,
     "t_c94c1f069cdd17": 3,
     "t_cfdf91e96ffe8d": 3,
+    "t_d303e2fd735188": 4,
     "t_d56c89701ee601": 3,
     "t_d6f624398ac482": 3,
     "t_d8f14f9fd3f698": 3,
