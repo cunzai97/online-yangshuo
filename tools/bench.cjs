@@ -5,6 +5,8 @@ const assert = require('node:assert/strict');
 const { BENCH_URL = 'http://127.0.0.1:38411/', CHROMIUM, SHOT_GL, CASE, FRAMES = '24' } = process.env;
 const [out, baseline] = process.argv.slice(2);
 const views = {
+  shopday: '?mode=day&cam=4110.2,-3167.8,2.2,0.46,0.09',
+  shopnight: '?mode=night&cam=4110.2,-3167.8,2.2,0.46,0.09',
   street: '?mode=dusk',
   aerial: '?mode=day&cam=4150,-2480,420,0,-0.58',
   night: '?mode=night&cam=4110,-3168,3,0.777,-0.05',
@@ -148,7 +150,7 @@ async function measure(browser, name) {
 
 (async () => {
   assert(out && (!CASE || Object.hasOwn(views, CASE)) && Number.isInteger(frames) && frames > 0,
-    '用法: [CASE=street|aerial|night|route] [FRAMES=24] node tools/bench.cjs 输出目录 [基线目录]');
+    '用法: [CASE=shopday|shopnight|street|aerial|night|route] [FRAMES=24] node tools/bench.cjs 输出目录 [基线目录]');
   fs.mkdirSync(out, { recursive: true });
   if (baseline) assert.notEqual(fs.realpathSync(out), fs.realpathSync(baseline), '不能覆盖基线');
   const args = SHOT_GL === 'swift' ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [];

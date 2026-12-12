@@ -5,6 +5,7 @@ import { makeGround, buildTerrain } from './js/terrain.js';
 import { buildCity } from './js/city.js';
 import { buildRoads } from './js/roads.js';
 import { buildStreet } from './js/street.js';
+import { buildXijie } from './js/xijie.js';
 import { makeLandmarks } from './js/loader.js';
 import { makeVisibility } from './js/visibility.js';
 import { makeWorldMap, drawMapOverlay, clampZoom, mapPoint, nearestPlace } from './js/map2d.js';
@@ -231,7 +232,7 @@ async function main() {
     }
   }
 
-  const { blocked } = makeCollision(osm.buildings);
+  const { blocked: insideBuilding } = makeCollision(osm.buildings);
 
   // M 键俯视地图: 底图烘一次(含西街补的铺面, 让地图和你眼前看到的世界同一份数据), 每帧只切窗口
   let worldMap;
@@ -288,12 +289,19 @@ async function main() {
   scene.add(city.roofMesh, city.tileMesh, city.plainMesh, city.acMesh, city.balcMesh, city.railMesh,
     city.awnMesh, city.tankMesh, city.solarMesh, city.shedMesh, city.eaveMesh);
 
-  const roads = buildRoads(osm, ground, blocked);
+  const roads = buildRoads(osm, ground, insideBuilding);
   for (const m of roads.meshes) scene.add(m);
   scene.add(roads.trunkMesh, roads.crownMesh, roads.poleMesh, roads.armMesh, roads.headMesh, roads.glowMesh);
 
-  const street = buildStreet(osm, ground, roads, blocked);
+  const street = buildStreet(osm, ground, roads, insideBuilding);
   for (const m of street.meshes) scene.add(m);
+  const west = buildXijie(city.fronts, roads, street.poleSpots, insideBuilding);
+  for (const mesh of west.meshes) {
+    scene.add(mesh);
+    visibility.track(mesh, 16, null, 62);
+  }
+  const { blocked: insideFurniture } = makeCollision(west.obstacles);
+  const blocked = (x, z, r) => insideBuilding(x, z, r) || insideFurniture(x, z, r);
 
   for (const mesh of [...roads.meshes, ...city.facMeshes, ...city.shpMeshes, city.tileMesh, city.plainMesh, city.roofMesh]) {
     visibility.surface(mesh);
@@ -443,6 +451,8 @@ async function main() {
     if (city.eaveMat) city.eaveMat.emissiveIntensity = m.lantern;
     street.poolMat.opacity = m.lpool;
     street.poolMat.visible = m.lpool > 0;
+    west.glow.visible = m.shop > 0;
+    west.glow.opacity = m.shop * 0.32;
     document.getElementById('modeName').textContent =
       name === 'day' ? '白天' : name === 'dusk' ? '黄昏' : '夜';
   }
@@ -693,6 +703,7 @@ async function main() {
   window.__stats = {
     player: player.state,
     stream: landmarks.stats,
+    west: { fronts: city.fronts.length, props: west.obstacles.length },
     city: osm.buildings.length, roads: roads.stats, street: street.stats, eave: city.eaveMesh.count,
     spawn: [Math.round(px), Math.round(pz), +yawW.toFixed(3)], pose: poseStat,
   };

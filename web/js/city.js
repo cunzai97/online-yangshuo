@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { shopfront } from './shopfront.js';
 import { hash, clamp, pushTri, pushTriUp, mkMesh, mergeGeos } from './util.js';
 import {
   PITCH, FLOORH, SHOPH, CELL_AC, CELL_BALCONY,
@@ -6,6 +7,8 @@ import {
 } from './textures.js';
 
 const FAC_STYLES = 7, SHOP_STYLES = 18, SIGN_STYLES = 8;
+// 与 shopfront 的八类门面一一对应，复用米粉、啤酒鱼、客栈和咖啡灯箱。
+const WEST_SIGNS = [1, 8, 0, 2, 7, 9, 10, 11];
 const BAYS = 4, FLOORS = 4;
 
 // 竖直墙四边形: front=true 表示 (A,B,C) 从外侧看是逆时针
@@ -24,7 +27,8 @@ export function buildCity(osm, ground) {
   const { groundY } = ground;
   const atlases = Array.from({ length: FAC_STYLES }, (_, i) => facadeAtlas(i));
   const fac = Array.from({ length: FAC_STYLES }, () => ({ pos: [], uv: [], nor: [], col: [] }));
-  const shp = Array.from({ length: SHOP_STYLES }, () => ({ pos: [], uv: [], nor: [] }));
+  const fronts = [];
+  const shp = Array.from({ length: SHOP_STYLES + WEST_SIGNS.length }, () => ({ pos: [], uv: [], nor: [] }));
   const flat = { pos: [], uv: [], nor: [] };
   const tile = { pos: [], uv: [], nor: [] };
   const plain = { pos: [], uv: [], nor: [], col: [] };
@@ -51,14 +55,17 @@ export function buildCity(osm, ground) {
     if (!isXj) continue;
     for (let i = 0; i < l.length - 1; i++) xjSegs.push([l[i][0], l[i][2], l[i + 1][0], l[i + 1][2]]);
   }
-  const nearXj = (x, z) => {
+  // 二层木廊只给外法线朝向步行街的墙面。
+  const streetDistance = (x, z, nx = 0, nz = 0) => {
+    let best = Infinity;
     for (const [ax, az, bx, bz] of xjSegs) {
       const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
       const t = clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1);
       const px = ax + dx * t - x, pz = az + dz * t - z;
-      if (px * px + pz * pz < 169) return true;
+      const d = Math.hypot(px, pz);
+      if ((!nx && !nz) || px * nx + pz * nz > 0.82 * d) best = Math.min(best, d);
     }
-    return false;
+    return best;
   };
 
   for (let bi = 0; bi < osm.buildings.length; bi++) {
@@ -67,7 +74,7 @@ export function buildCity(osm, ground) {
     if (n < 3) continue;
     let cx0 = 0, cz0 = 0;
     for (const [x, z] of poly) { cx0 += x; cz0 += z; }
-    const xj = nearXj(cx0 / n, cz0 / n);
+    const xj = streetDistance(cx0 / n, cz0 / n) < 13;
     // 立面样式按地段选池(实景参考): 老街/街巷 米黄白灰+砖石, 干道 涂料/冷瓷, 城外 石/灰
     const POOL = xj ? [6, 6, 0, 2] : b.z === 3 || b.z === 1 ? [0, 2, 3, 4] : b.z === 2 ? [1, 5, 0] : [4, 1];
     const style = POOL[Math.floor(hash(bi * 1.37) * POOL.length)];
@@ -119,6 +126,7 @@ export function buildCity(osm, ground) {
       const front = (nx * -dz + nz * dx) > 0;
       // 从街面看 u 向右, 招牌文字才不镜像
       const mir = (dx * nz - dz * nx) < 0;
+      const frontage = shop && xj && len >= 3.4 && streetDistance((ax + bx) / 2, (az + bz) / 2, nx, nz) < 10;
       const u0 = dist / PITCH + uoff, u1 = (dist + len) / PITCH + uoff;
       const ua = mir ? u1 : u0, ub = mir ? u0 : u1;
       edges.push({ ax, az, bx, bz, len, nx, nz, front, mir, u0, u1, ua, ub, dist });
@@ -134,21 +142,25 @@ export function buildCity(osm, ground) {
         for (let k = 0; k < nBays; k++) {
           const t0 = k / nBays, t1 = (k + 1) / nBays;
           const sx0 = ax + dx * t0, sz0 = az + dz * t0, sx1 = ax + dx * t1, sz1 = az + dz * t1;
-          const si = xj
-            ? 16 + Math.floor(hash(bi * 7.13 + i * 3.7 + k * 1.9) * 2)
-            : Math.floor(hash(bi * 7.13 + i * 3.7 + k * 1.9) * 16);
+          const seed = bi * 7.13 + i * 3.7 + k * 1.9;
+          const variant = (bi * 3 + i + k * 5) % WEST_SIGNS.length;
+          const si = frontage ? SHOP_STYLES + variant : xj ? 16 + Math.floor(hash(seed) * 2) : Math.floor(hash(seed) * 16);
           wallQuad(shp[si], sx0, sz0, sx1, sz1, y0, y0 + SHOPH, mir ? 1 : 0, mir ? 0 : 1, 0, 1, nx, nz, 1, 1, front);
           const bw = len / nBays, cx = (sx0 + sx1) / 2, cz = (sz0 + sz1) / 2;
-          if (hash(bi * 3.1 + i * 1.7 + k * 2.3) < 0.5) {
+          if (frontage) {
+            fronts.push({ cx, cz, nx, nz, y0, bw, variant, seed, clearance: streetDistance(cx, cz) });
+          } else if (hash(bi * 3.1 + i * 1.7 + k * 2.3) < 0.5) {
             awn.push([cx + nx * 0.62, y0 + SHOPH - 0.42, cz + nz * 0.62, Math.atan2(nx, nz), Math.max(1.2, bw - 0.5), Math.floor(hash(bi * 9.1 + i + k) * 6)]);
           }
           if (hash(bi * 4.3 + i * 2.9 + k * 0.7) < (xj ? 0.8 : 0.3)) {
-            sign.push([cx + nx * 0.45, y0 + SHOPH + 1.7, cz + nz * 0.45, Math.atan2(nx, nz), Math.floor(hash(bi * 6.7 + i * 2 + k) * SIGN_STYLES)]);
+            const depth = frontage ? 1.68 : 0.45;
+            const type = frontage ? WEST_SIGNS[variant] : Math.floor(hash(bi * 6.7 + i * 2 + k) * SIGN_STYLES);
+            sign.push([cx + nx * depth, y0 + SHOPH + (frontage ? 1.47 : 1.7), cz + nz * depth, Math.atan2(nx, nz), type]);
           }
           if (xj) {
-            for (const qq of [-0.28, 0.28]) {
-              // 檐口线挂真实尺度灯笼: 雨篷外沿投影之下、招牌带之上, 行人视角不被篷板挡死
-              eaveLan.push([cx + (dx / len) * bw * qq + nx * 0.55, y0 + SHOPH - 0.9, cz + (dx / len) * bw * qq + nz * 0.55]);
+            for (const qq of frontage ? [-0.416, 0.416] : [-0.28, 0.28]) {
+              const depth = frontage ? 0.85 : 0.55;
+              eaveLan.push([cx + (dx / len) * bw * qq + nx * depth, y0 + SHOPH - 0.9, cz + (dz / len) * bw * qq + nz * depth]);
             }
           }
         }
@@ -160,6 +172,7 @@ export function buildCity(osm, ground) {
       const c0 = mir ? Math.floor(u1 - 0.5) : Math.ceil(u0 - 0.5);
       const cStep = mir ? -1 : 1;
       for (let f = 0; f < floors; f++) {
+        if (frontage && f === 0) continue;
         const yb = fy + f * FLOORH;
         for (let c = c0; ; c += cStep) {
           const d = cellD(c);
@@ -314,8 +327,8 @@ export function buildCity(osm, ground) {
     facMats.push(m);
     if (fac[i].pos.length) facMeshes.push(mkMesh(fac[i], m));
   }
-  for (let i = 0; i < SHOP_STYLES; i++) {
-    const tx = shopTexture(i);
+  for (let i = 0; i < shp.length; i++) {
+    const tx = i < SHOP_STYLES ? shopTexture(i) : shopfront(i - SHOP_STYLES);
     const m = new THREE.MeshStandardMaterial({
       map: tx.day, roughness: 0.6,
       emissiveMap: tx.night, emissive: new THREE.Color(1, 1, 1), emissiveIntensity: 0,
@@ -369,7 +382,7 @@ export function buildCity(osm, ground) {
 
   // 竖招牌: 每种灯箱一个 InstancedMesh
   const signMeshes = [], signMats = [];
-  for (let i = 0; i < SIGN_STYLES; i++) {
+  for (let i = 0; i <= Math.max(...WEST_SIGNS); i++) {
     const list = sign.filter((s) => s[4] === i);
     if (!list.length) continue;
     const tx = signTexture(i);
@@ -395,7 +408,7 @@ export function buildCity(osm, ground) {
   eaveMesh.instanceMatrix.needsUpdate = true;
 
   return {
-    eaveMesh, eaveMat,
+    eaveMesh, eaveMat, fronts,
     facMeshes, shpMeshes, roofMesh, tileMesh, plainMesh,
     acMesh, balcMesh, railMesh, awnMesh, tankMesh, solarMesh, shedMesh, signMeshes,
     facMats, shpMats, signMats,

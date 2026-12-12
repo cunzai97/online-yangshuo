@@ -36,12 +36,15 @@ node tools/bench.cjs captures/after captures/before
 
 # 日常只看一个机位，或用现成数据重新生成报告
 CASE=street node tools/bench.cjs captures/next captures/before
+# 相同位置与角度，检查木廊、橱窗和夜间灯光
+CASE=shopday node tools/bench.cjs captures/shops captures/before
+CASE=shopnight node tools/bench.cjs captures/shops captures/before
 # 只检查牌坊加载、两次跨区卸载与回程
 CASE=route node tools/bench.cjs captures/return captures/before
 node tools/compare.cjs captures/before captures/after
 ```
 
-默认测西街黄昏（`street`）、白天俯瞰（`aerial`）、西街夜景（`night`）和西街牌坊（`route`）。每个机位在 1280×720 下等场景和当前地标就绪并预热，
+默认测西街店面的同机位日夜景（`shopday`、`shopnight`）、西街黄昏（`street`）、白天俯瞰（`aerial`）、西街夜景（`night`）和西街牌坊（`route`）。每个机位在 1280×720 下等场景和当前地标就绪并预热，
 再采 24 帧。用 `FRAMES` 改采样数。对比时两次设置要一致。输出目录里有逐帧 JSON 和 PNG，
 传入基线后还会生成 `report.html`，点击画面可切换前后截图。行人和步行视角有轻微动态变化。
 
@@ -73,7 +76,12 @@ node tools/shot.mjs <名字> '?mode=day|dusk|night[&cam=x,z,alt,yaw,pitch]' [等
 
 代码按模块拆在 `web/js/`：`terrain.js`（DEM 网格 + 地面高程唯一真源）、`city.js`（建筑/屋顶/商铺/屋顶设备）、
 `roads.js`（路面/人行道/标线/树/路灯 + 路面查询）、`street.js`（灯笼/电线/行人/电动车/乡村电线杆）、
-`textures.js`（全部 canvas 贴图）、`util.js`（坐标/哈希/合几何）。
+`textures.js`（通用 Canvas 贴图）、`util.js`（坐标/哈希/合几何）。
+
+西街沿街立面按墙面朝向与步行街距离筛选。`shopfront.js` 绘制八类店铺的日夜材质，招牌和店名为场景设计。
+`xijie.js` 将瓦檐、木廊、花箱和门窗构件按开间缩放，桌椅、遮阳伞和盆栽按路面高度摆放，外摆占地加入玩家碰撞。
+近景物件以 16 米网格裁剪，距网格 62 米内显示，超过 70 米退出。远处保留店面贴图。
+浏览器打开 `?mode=day&cam=4110.2,-3167.8,2.2,0.46,0.09` 可复现店面机位，按 3 切换夜景。
 
 `visibility.js` 按空间网格裁剪静态表面和实例，远处灯笼只保留灯体。新增静态批次时在 `main.js` 用
 `visibility.surface(mesh)` 注册独占几何体的三角网格，或用 `visibility.track(mesh)` 注册实例。
