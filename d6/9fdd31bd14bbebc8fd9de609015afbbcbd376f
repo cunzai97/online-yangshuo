@@ -1,0 +1,85 @@
+server/index.mjs
+  s_e5109e149e533b::t_4a4eecd3a90749 63-67,81-88
+  s_e5109e149e533b::t_10e68d4adc4ba4 1,9,33-34,38-40,42,44-46,48-62,89-110,112-114,116-117,119-120,125
+web/js/ride.ts
+  s_e5109e149e533b::t_46d8e7d3431f2c 18-19
+  s_e5109e149e533b::t_77f7823fe2426f 1-17,20-55
+web/js/vehicleView.ts
+  s_e5109e149e533b::t_bdad24ea1ffd48 1-207
+web/js/player.ts
+  s_e5109e149e533b::t_08ba4933771a77 66-88,90,94-96,109,125-133,135-136,140,156,159,161,166
+  s_e5109e149e533b::t_72772f836f6079 3-4,6-19,21,23-26,28,30-40
+  s_e5109e149e533b::t_acb89d81458bd6 167,172
+web/js/street.ts
+  s_e5109e149e533b::t_26c21bf934716e 3,8-67,341-342
+tools/online.cjs
+  s_e5109e149e533b::t_a26aa1f2f4460e 61-68,79-111
+  s_e5109e149e533b::t_6189c961396b91 27,38,43-55,70-76
+  s_e5109e149e533b::t_621a6f345232d8 112-119,121
+pipeline/pack_world.py
+  s_e5109e149e533b::t_26c21bf934716e 52
+web/js/online.ts
+  s_e5109e149e533b::t_893cfe58332623 3,5-49,52,57-71,73-76,81,88,91-98,100-121,125-126,135-139,143-145,149-173,178-180
+  s_e5109e149e533b::t_c1c39a467f52c3 181-183,186-187,190-211,215,218,221
+pipeline/bake-roads.mjs
+  s_e5109e149e533b::t_26c21bf934716e 5,73-74,76
+README.md
+  s_e5109e149e533b::t_82afa8ed19be99 29-38,44,57-62,106,137-142,212
+package.json
+  s_e5109e149e533b::t_acb9fc3b0204e1 13-14
+tools/bench.cjs
+  s_e5109e149e533b::t_0102b98bb5eb97 11,165,170-171
+tools/compare.cjs
+  s_e5109e149e533b::t_5484a0a346e5ef 5
+tools/tour.cjs
+  s_e5109e149e533b::t_53642b28c034f0 1-110
+web/hills.svg
+  s_e5109e149e533b::t_479479649deaef 1-22
+web/index.html
+  s_e5109e149e533b::t_b893336b516595 2,5-7,10-56,58-90
+web/js/controls.ts
+  s_e5109e149e533b::t_8fd5e0b0a9a27c 1-92
+web/js/graphics.ts
+  s_e5109e149e533b::t_cc985f036be07b 69-72,98
+web/js/outfits.ts
+  s_e5109e149e533b::t_96018a43a8e438 1-142
+web/js/profile.ts
+  s_e5109e149e533b::t_b9c506013d05d7 1-139
+web/js/vehicles.ts
+  s_e5109e149e533b::t_96ae44494ad9c7 1-148
+web/js/world.ts
+  s_e5109e149e533b::t_003752d6ec7caf 6,8,29-98
+web/main.ts
+  s_e5109e149e533b::t_0350fcfd6617ba 2,8-12,75-80,82,151,153-154,161,163,168,182,193,213,226,378-379,400-445,447-448,450-482,492-494,496-498,500-501,503-508,510-531,533,535,563-564,566-589,591,615,618,631,638-644,649,658-660,663-664,679-680,688,708
+web/ui.css
+  s_e5109e149e533b::t_8b3fa655736fb6 1-141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d69fdd31bd14bbebc8fd9de609015afbbcbd376f",
+  "prompts": {},
+  "sessions": {
+    "s_e5109e149e533b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a268e6-245c-71f3-8be5-5cc1c35096cc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_08ba4933771a77": 2,
+    "t_10e68d4adc4ba4": 3,
+    "t_26c21bf934716e": 3,
+    "t_46d8e7d3431f2c": 2,
+    "t_4a4eecd3a90749": 2,
+    "t_6189c961396b91": 2,
+    "t_72772f836f6079": 2,
+    "t_77f7823fe2426f": 2,
+    "t_893cfe58332623": 2,
+    "t_a26aa1f2f4460e": 3,
+    "t_bdad24ea1ffd48": 3
+  }
+}
