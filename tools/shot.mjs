@@ -23,8 +23,11 @@ const errors = [];
 page.on('console', m => { if (m.type() === 'error') errors.push('CONSOLE: ' + m.text().slice(0, 250)); });
 page.on('pageerror', e => errors.push('PAGEERROR: ' + e.message.slice(0, 250)));
 try {
-  await page.goto(new URL(query, process.env.BENCH_URL || 'http://127.0.0.1:38411/').href, { waitUntil: 'domcontentloaded', timeout: 20000 });
-  await page.waitForFunction(() => window.__ready === true && !window.__stats.stream?.pending, null, { timeout: 90000 });
+  const url = new URL(query, process.env.BENCH_URL || 'http://127.0.0.1:38411/');
+  url.searchParams.set('verify', '1');
+  await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 20000 });
+  await page.waitForFunction(() => window.__ready && !window.__stats.stream?.pending && !window.__stats.tiles?.pending &&
+    !window.__stats.graphics?.loading, null, { timeout: 90000 });
   await page.waitForTimeout(waitMs);
   const sel = process.argv[5] || 'canvas';
   const data = await page.evaluate((s) => {

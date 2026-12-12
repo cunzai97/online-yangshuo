@@ -1,23 +1,25 @@
 import * as THREE from 'three';
-import { makePlayer } from './js/player.js';
-import { hash, lerp } from './js/util.js';
-import { makeGround, buildTerrain } from './js/terrain.js';
-import { buildCity } from './js/city.js';
-import { buildRoads } from './js/roads.js';
-import { buildStreet } from './js/street.js';
-import { buildXijie } from './js/xijie.js';
-import { makeLandmarks } from './js/loader.js';
-import { makeVisibility } from './js/visibility.js';
-import { makeWorldMap, drawMapOverlay, clampZoom, mapPoint, nearestPlace } from './js/map2d.js';
+import type { Footprint } from './js/world.ts';
+import { openWorld, streamTiles } from './js/tiles.ts';
+import { makeGraphics } from './js/graphics.ts';
+import { makePhysics } from './js/physics.ts';
+import { makeOnline } from './js/online.ts';
+import { makePlayer } from './js/player.ts';
+import { hash, lerp } from './js/util.ts';
+import { makeGround, buildTerrain } from './js/terrain.ts';
+import { buildCity } from './js/city.ts';
+import { buildRoads } from './js/roads.ts';
+import { buildStreet } from './js/street.ts';
+import { buildXijie } from './js/xijie.ts';
+import { makeLandmarks } from './js/loader.ts';
+import { makeVisibility } from './js/visibility.ts';
+import { makeWorldMap, drawMapOverlay, clampZoom, mapPoint, nearestPlace } from './js/map2d.ts';
 
 // 角度差折到 (-π, π], 用于朝向缓动走最短弧
 const wrapA = (a) => { a = (a + Math.PI) % (2 * Math.PI); return (a < 0 ? a + 2 * Math.PI : a) - Math.PI; };
 
-async function loadJSON(p, optional = false) {
-  const r = await fetch(p);
-  if (optional && r.status === 404) return [];
-  if (!r.ok) throw new Error(p + ' ' + r.status);
-  return r.json();
+declare global {
+  interface Window { __ready?: boolean; __stats: Record<string, unknown> }
 }
 
 function makeSky() {
@@ -66,7 +68,7 @@ function makeLabel(text, big = false) {
 
 // 建筑碰撞: 16m 网格 + 多边形射线法(比 AABB 准, L 形/凹形楼不会把空地也堵死)
 const OFF8 = [[1, 0], [0.707, 0.707], [0, 1], [-0.707, 0.707], [-1, 0], [-0.707, -0.707], [0, -1], [0.707, -0.707]];
-function makeCollision(buildings) {
+function makeCollision(buildings: Footprint[]) {
   const CS = 16;
   const grid = new Map();
   const polys = [];
@@ -115,22 +117,18 @@ function makeCollision(buildings) {
 }
 
 async function main() {
-  const [t, osm, content] = await Promise.all([
-    loadJSON('world/terrain.json'), loadJSON('world/osm.json'), loadJSON('world/content.json', true),
-  ]);
+  const { terrain: t, osm, content, worker, manifest } = await openWorld();
   const ground = makeGround(t);
   const { groundY } = ground;
-
-  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-  renderer.setSize(innerWidth, innerHeight);
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  document.body.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
   // near 不能太小: 24 位深度下 near=0.15 时 500m 外的共面墙就开始闪
   const camera = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.4, 12000);
 
+  const params = new URLSearchParams(location.search);
+  const graphics = makeGraphics(scene, camera, params);
+  const { renderer } = graphics;
+  document.body.appendChild(renderer.domElement);
   const visibility = makeVisibility(scene);
   const terrain = buildTerrain(t, ground);
   visibility.surface(terrain, 512);
@@ -171,65 +169,6 @@ async function main() {
       color: 0x2f6d8a, roughness: 0.38, metalness: 0.05, transparent: true, opacity: 0.92,
       side: THREE.DoubleSide, depthWrite: false,
     })));
-  }
-
-  // 手模场景需要净空: 内容放置点半径内的建筑(真实+补楼)剔除, 否则牌坊糊在楼群里
-  const keep = content.map((e) => [e.at[0], e.at[1], 16]);
-  if (keep.length) {
-    osm.buildings = osm.buildings.filter((b) => !keep.some(([kx, kz, r]) =>
-      b.p.some(([x, z]) => (x - kx) ** 2 + (z - kz) ** 2 < r * r)));
-  }
-
-  // 西街门面楼: OSM 真实建筑沿步行街稀疏, 沿西街步行街中心线按退线补一排铺面块(city.js 渲染成西街立面)
-  {
-    const rnd = (k) => { const s = Math.sin(k * 127.1) * 43758.5453; return s - Math.floor(s); };
-    const dSeg = (x, z, [ax, az, bx, bz]) => {
-      const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
-      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
-      return Math.hypot(ax + dx * t - x, az + dz * t - z);
-    };
-    const xjRoadSeg = [];
-    for (const rd of osm.roads || []) {
-      if (rd.n !== '西街' || !rd.p || rd.p.length < 2) continue;
-      for (let i = 0; i < rd.p.length - 1; i++) xjRoadSeg.push([rd.p[i][0], rd.p[i][2], rd.p[i + 1][0], rd.p[i + 1][2]]);
-    }
-    let sb = 0;
-    for (const l of osm.ped || []) {
-      if (!l || l.length < 2) continue;
-      let isXj = false;
-      for (let i = 0; i < l.length - 1 && !isXj; i++) {
-        for (const s of xjRoadSeg) if (dSeg(l[i][0], l[i][2], s) < 8) { isXj = true; break; }
-      }
-      if (!isXj) continue;
-      for (let i = 0; i < l.length - 1; i++) {
-        const ax = l[i][0], az = l[i][2], bx = l[i + 1][0], bz = l[i + 1][2];
-        const seg = Math.hypot(bx - ax, bz - az);
-        if (seg < 4) continue;
-        const tx = (bx - ax) / seg, tz = (bz - az) / seg, nx = -tz, nz = tx;
-        for (let d = 5; d < seg - 4; d += 10) {
-          const x = ax + tx * d, z = az + tz * d;
-          if (content.some((e) => (e.at[0] - x) ** 2 + (e.at[1] - z) ** 2 < 324)) continue;
-          let near = false;
-          for (const b of osm.buildings) {
-            let cx = 0, cz = 0;
-            for (const [px, pz] of b.p) { cx += px; cz += pz; }
-            cx /= b.p.length; cz /= b.p.length;
-            if ((cx - x) ** 2 + (cz - z) ** 2 < 81) { near = true; break; }
-          }
-          if (near) continue;
-          for (const sg of [1, -1]) {
-            const o = sg * 6.0, dep = sg * 10;
-            const c1 = [x + nx * o - tx * 4.6, z + nz * o - tz * 4.6];
-            const c2 = [x + nx * o + tx * 4.6, z + nz * o + tz * 4.6];
-            osm.buildings.push({
-              p: [c1, c2, [c2[0] + nx * dep, c2[1] + nz * dep], [c1[0] + nx * dep, c1[1] + nz * dep]],
-              h: 8.5 + rnd(sb++ * 1.7) * 5, shop: 1, z: 3,
-            });
-
-          }
-        }
-      }
-    }
   }
 
   const { blocked: insideBuilding } = makeCollision(osm.buildings);
@@ -290,6 +229,7 @@ async function main() {
     city.awnMesh, city.tankMesh, city.solarMesh, city.shedMesh, city.eaveMesh);
 
   const roads = buildRoads(osm, ground, insideBuilding);
+  const tiles = streamTiles(scene, worker, manifest, roads.detailMaterials, params);
   for (const m of roads.meshes) scene.add(m);
   scene.add(roads.trunkMesh, roads.crownMesh, roads.poleMesh, roads.armMesh, roads.headMesh, roads.glowMesh);
 
@@ -300,6 +240,8 @@ async function main() {
     scene.add(mesh);
     visibility.track(mesh, 16, null, 62);
   }
+  const R_BODY = 0.38;
+  const physics = await makePhysics(osm.buildings, west.obstacles, roads.surfaceAt, R_BODY);
   const { blocked: insideFurniture } = makeCollision(west.obstacles);
   const blocked = (x, z, r) => insideBuilding(x, z, r) || insideFurniture(x, z, r);
 
@@ -433,7 +375,7 @@ async function main() {
     sky.mat.uniforms.topColor.value.setHex(m.sky[0], THREE.LinearSRGBColorSpace);
     sky.mat.uniforms.midColor.value.setHex(m.sky[1], THREE.LinearSRGBColorSpace);
     sky.mat.uniforms.botColor.value.setHex(m.sky[2], THREE.LinearSRGBColorSpace);
-    scene.fog.color.set(m.fog[0]); scene.fog.density = m.fog[1];
+    scene.fog.color.set(m.fog[0]); (scene.fog as THREE.FogExp2).density = m.fog[1];
     for (const [mat, texture] of nightMaps) {
       const next = name === 'day' ? null : texture;
       if (mat.emissiveMap === next) continue;
@@ -468,15 +410,8 @@ async function main() {
   let viewYaw = yawW, viewPitch = pitchW;
   let vy = 0, jumpOff = 0, onGround = true, eyeH = EYE_STAND, landDip = 0, fovCur = 68;
   let startYaw = 2.1, flyPitch = -0.15;
-  const keys = {};
-  const R_BODY = 0.38;
+  const keys: Record<string, boolean> = {};
   // 返回 true 表示被挡(全挡或沿墙滑), 用来把速度压下去避免贴墙嗡嗡抖
-  const tryMove = (nx, nz) => {
-    if (!blocked(nx, nz, R_BODY)) { px = nx; pz = nz; return false; }
-    if (!blocked(nx, pz, R_BODY)) { px = nx; return true; }
-    if (!blocked(px, nz, R_BODY)) { pz = nz; return true; }
-    return true;
-  };
   const streetAt = (x, z, maxR = 2) => {
     const cx = Math.floor(x / 40), cz = Math.floor(z / 40);
     for (let r = 0; r <= maxR; r++) {
@@ -513,7 +448,7 @@ async function main() {
     }
   }
 
-  const params = new URLSearchParams(location.search);
+  const online = makeOnline(scene, roads.surfaceAt, setMode);
   const player = makePlayer(scene, roads.surfaceAt, blocked, params.get('view') === 'third');
   if (params.get('cam')) {
     const [a, b, c2, d, e] = params.get('cam').split(',').map(Number);
@@ -546,9 +481,10 @@ async function main() {
     if (e.code === 'KeyF' && mode === 'walk' && !mapOpen) player.state.third = !player.state.third;
     if (e.code === 'KeyV') toggleMode();
     if (e.code === 'KeyM') setMap(!mapOpen);
-    if (e.code === 'Digit1') setMode('day');
-    if (e.code === 'Digit2') setMode('dusk');
-    if (e.code === 'Digit3') setMode('night');
+    if (['Digit1', 'Digit2', 'Digit3'].includes(e.code)) {
+      setMode(['day', 'dusk', 'night'][Number(e.code.slice(-1)) - 1]);
+      online.light(modeName);
+    }
   });
   addEventListener('keyup', (e) => { keys[e.code] = false; });
   function toggleMode() {
@@ -599,7 +535,10 @@ async function main() {
       speedCur = lerp(speedCur, target, 1 - Math.exp((moving ? -9 : -12) * dt));
       if (moving) {
         const step = speedCur * dt;
-        if (tryMove(px + mx / ml * step, pz + mz / ml * step)) speedCur *= 1 - Math.min(0.6, 7 * dt);
+        const move = physics.move(px, pz, mx / ml * step, mz / ml * step);
+        px = move.x;
+        pz = move.z;
+        if (move.hit) speedCur *= 1 - Math.min(0.6, 7 * dt);
         walkPhase += step * 2.4;
       }
       if (keys.Space && onGround && !crouch) { vy = JUMP_V; onGround = false; }
@@ -649,11 +588,12 @@ async function main() {
       camera.rotation.set(flyPitch, startYaw, 0);
     }
 
+    online.update(px, roads.surfaceAt(px, pz) + jumpOff, pz, viewYaw, mode === 'walk', dt);
     street.update(dt);
 
     if ((frame++ & 15) === 0) {
       const s = streetAt(mode === 'walk' ? px : camera.position.x, mode === 'walk' ? pz : camera.position.z);
-      hudStreet.textContent = s ? '你在: ' + s[0] : '你在: 郊野';
+      hudStreet.textContent = s ? '你在: ' + s : '你在: 郊野';
     }
     sky.mesh.position.copy(camera.position);
     // 河名标签按距离放大: 固定世界尺寸的 sprite 在几百米外只有十几个像素, 读不出字
@@ -663,7 +603,8 @@ async function main() {
     }
     const frustum = visibility.update(camera);
     landmarks.update(camera.position, frustum);
-    renderer.render(scene, camera);
+    tiles.update(camera.position);
+    graphics.draw();
     // 无头验收要能实时读到传送后的落点, 出生时那一份 stats 不够用(软渲染几 fps 时 16 帧要好几秒)
     poseStat[0] = Math.round(mode === 'walk' ? px : camera.position.x);
     poseStat[1] = Math.round(mode === 'walk' ? pz : camera.position.z);
@@ -677,7 +618,10 @@ async function main() {
         yaw: Math.atan2(-fwd.x, -fwd.z),
       }, mapZoom);
     }
-    if (frame === 3) window.__ready = true;
+    if (frame === 3) {
+      window.__ready = true;
+      online.joinSelected();
+    }
     requestAnimationFrame(tick);
   }
 
@@ -696,13 +640,13 @@ async function main() {
   addEventListener('resize', () => {
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
-    renderer.setSize(innerWidth, innerHeight);
+    graphics.resize();
     if (mapOpen) sizeMap();
   });
   const poseStat = [0, 0, 0];
   window.__stats = {
     player: player.state,
-    stream: landmarks.stats,
+    stream: landmarks.stats, tiles: tiles.stats, graphics: graphics.stats, physics: physics.stats, online: online.stats,
     west: { fronts: city.fronts.length, props: west.obstacles.length },
     city: osm.buildings.length, roads: roads.stats, street: street.stats, eave: city.eaveMesh.count,
     spawn: [Math.round(px), Math.round(pz), +yawW.toFixed(3)], pose: poseStat,

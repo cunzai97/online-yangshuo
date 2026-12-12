@@ -3,3 +3,7 @@ captures/
 node_modules/
 refs/
 *.log
+
+dist/
+.generated/
+.data/

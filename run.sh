@@ -1,28 +1,31 @@
 #!/usr/bin/env bash
-# 启动网上阳朔 DEMO: 起静态服务(已在跑则复用) -> 打开 GUI 浏览器
-#   ./run.sh              起服务并开浏览器
-#   NO_BROWSER=1 ./run.sh 只起服务(无头自检/SSH 用, 截图走 tools/shot.mjs)
-# 不改任何系统设置(电源档等), 需要的话自己 powerprofilesctl set performance
+# 构建后启动，服务已存在则复用。
 set -euo pipefail
 cd "$(dirname "$0")"
-PORT="${PORT:-38411}"
-URL="http://127.0.0.1:$PORT/"
-
-if curl -sf -o /dev/null "$URL"; then
-  echo "服务已在跑: $URL"
-else
-  ( cd web && setsid nohup python3 -m http.server "$PORT" --bind 127.0.0.1 \
-      >/tmp/yangshuo-http-$PORT.log 2>&1 & )
-  for _ in $(seq 1 50); do
-    curl -sf -o /dev/null "$URL" && break
-    sleep 0.2
+export HOST="${HOST:-127.0.0.1}" PORT="${PORT:-38411}"
+URL="http://$HOST:$PORT/"
+ready() {
+  node --input-type=module -e 'try {
+    const res = await fetch(process.argv[1] + "health", {signal:AbortSignal.timeout(1500)});
+    if (res.ok && (await res.json()).ok) process.exit(0);
+  } catch {} process.exit(1)' "$URL"
+}
+if ! ready; then
+  if [ ! -d node_modules ]; then npm ci; fi
+  npm run build
+  log="${TMPDIR:-/tmp}/yangshuo-$PORT.log"
+  nohup node server/index.mjs >"$log" 2>&1 </dev/null &
+  pid=$!
+  for _ in {1..40}; do
+    ready && break
+    kill -0 "$pid" 2>/dev/null || { cat "$log"; exit 1; }
+    sleep 0.15
   done
-  curl -sf -o /dev/null "$URL" || { echo "服务起不来, 看 /tmp/yangshuo-http-$PORT.log" >&2; exit 1; }
-  echo "服务已启动: $URL"
+  ready || { cat "$log"; exit 1; }
+  echo "PID $pid"
 fi
-
-if [ "${NO_BROWSER:-0}" != 1 ]; then
-  DISPLAY=:1 setsid nohup google-chrome --app="$URL" \
-    --window-size=1440,900 --user-data-dir=/tmp/yangshuo-chrome >/dev/null 2>&1 &
-  echo "浏览器已拉起 (DISPLAY=:1)"
+echo "网上阳朔 $URL"
+if [ "${NO_BROWSER:-0}" != 1 ] && command -v google-chrome >/dev/null; then
+  DISPLAY="${DISPLAY:-:1}" nohup google-chrome --app="$URL" --window-size=1440,900 \
+    --user-data-dir="${TMPDIR:-/tmp}/yangshuo-chrome" >/dev/null 2>&1 </dev/null &
 fi

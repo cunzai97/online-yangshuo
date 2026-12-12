@@ -3,21 +3,36 @@
 浏览器里的阳朔 3D 世界可行性验证 demo。走「网上桂林/网上南宁」同款数据驱动路线，**零手工建模**：
 
 - **地形**：SRTM 1弧秒 DEM（N24E110）→ 397×254 网格，喀斯特峰林由真实高程生成（69–544m）
-- **路网**：OpenStreetMap（Overpass 拉取，1087 条路），按等级生成可飞行穿越的路面带
-- **建筑**：OSM 真实建筑 462 栋 + 沿路网程序化补楼 ~1000 栋（阳朔 OSM 建筑覆盖稀疏，纯靠真实数据城区会很空）
+- **路网**：OpenStreetMap（Overpass 拉取，1094 条路），按等级生成可飞行穿越的路面带
+- **建筑**：OSM 真实建筑 470 栋 + 沿路网程序化补楼 ~1000 栋（阳朔 OSM 建筑覆盖稀疏，纯靠真实数据城区会很空）
 - **水系**：OSM 水面多边形 + `waterway=river` 中心线（漓江/田家河/遇龙河）。中心线外扩两岸生成河带，
   逐站给水面高程（单值会把水面切穿山体或吊在半空），河床下切 2.2m、两岸两圈过渡；
   河带内的地形格不再下切路带，跨河的路按原始地形铺成桥/堤。水面多边形若压在河带上会对齐河面高程
-- **渲染**：Three.js r160（本地 vendor，无外部依赖），纯静态页面
+- **渲染**：Three.js r187 + WebGL2，TypeScript 与 Vite 构建。后处理按需加载。
 
-正式项目规划（北极星=世界精细化打磨的框架，多人仅留槽）与开发规范见 [PLAN.md](PLAN.md)。
 
 ## 运行
 
+需要 Node.js 22.13+、npm、Python 3.8+ 和支持 WebGL2 的浏览器。使用现有地图快照即可构建，不需要原始测绘数据。首次运行：
+
 ```bash
-cd web && python3 -m http.server 38411 --bind 127.0.0.1
+npm ci
+npm run build
+npm start
 # 打开 http://127.0.0.1:38411/
 ```
+
+服务读取 `dist/`，默认只监听回环地址，可通过 `HOST`、`PORT` 调整。也可以用 `NO_BROWSER=1 ./run.sh` 后台启动。
+前端热更新用 `npm run dev`，Vite 把联机请求转给本机 38411 的 Node 服务。单人模式无需 WebSocket。
+`npm run world` 从 `web/world/` 生成 `.generated/`，`npm run build` 包含地图生成、`tsc --noEmit` 检查和打包。修改地图输入后重新构建。
+
+### 画质与联机
+
+- G 切换极速、均衡、精细档，也可以用 `?gfx=fast|balanced|high`。精细档按需加载环境光遮蔽（N8AO）、Bloom 和 SMAA。默认按帧间隔自适应调整像素比。
+- P 显示或隐藏本机 GPU、帧率、帧间隔、分辨率倍率和绘制量。没有性能上报或外部遥测。浏览器自行决定是否使用硬件加速。
+- L 加入或离开默认西街房间。两个浏览器用相同的 `?room=west` 可直接同游。房间名支持 1–32 个字母、数字、下划线或连字符，最多 16 人。玩家分开走几步后可见对方，飞行时隐藏角色。没有登录和房间访问控制，仅适合可信测试环境。
+- 联机时同一房间共享昼夜。WebSocket 只交换游戏位置、方向、步行状态与房间光照，位置只驻内存。SQLite 仅保存房间名和主动选择的光照（默认 `.data/rooms.sqlite`，可设 `ROOM_DB`）。单机切换昼夜不写库。
+- 步行使用 Rapier 3D 胶囊与静态墙面和外摆碰撞，保留原道路高度采样、跳跃和第三人称镜头避障。按 F 切换第一、第三人称，M 打开地图。
 
 默认出生在西街中段，第一人称步行：点击画面锁定鼠标，WASD 走动，Shift 跑，空格跳，C 蹲，
 V 切步行/飞行，1/2/3 切白天/黄昏/夜，HUD 实时显示当前街道名。
@@ -26,10 +41,10 @@ V 切步行/飞行，1/2/3 切白天/黄昏/夜，HUD 实时显示当前街道�
 
 ## 性能对比
 
-保持上面的静态服务运行，在仓库根目录用 Node.js 和 Playwright Chromium 跑真实页面。
-若环境没有 Playwright，可在仓库根目录执行 `npm install --no-save --package-lock=false playwright` 和 `npx playwright install chromium`。
+保持上面的服务运行，在仓库根目录执行 `npx playwright install chromium` 或指定现有 Chromium。联机验收单独启动本机临时服务和内存数据库。
 
 ```bash
+npm run test:online
 # 改动前留一份基线。改动后在同一台机器、同一浏览器下再跑一次
 node tools/bench.cjs captures/before
 node tools/bench.cjs captures/after captures/before
@@ -44,16 +59,16 @@ CASE=route node tools/bench.cjs captures/return captures/before
 node tools/compare.cjs captures/before captures/after
 ```
 
-默认测西街店面的同机位日夜景（`shopday`、`shopnight`）、西街黄昏（`street`）、白天俯瞰（`aerial`）、西街夜景（`night`）和西街牌坊（`route`）。每个机位在 1280×720 下等场景和当前地标就绪并预热，
+默认测西街店面的同机位日夜景（`shopday`、`shopnight`）、西街黄昏（`street`）、白天俯瞰（`aerial`）、西街夜景（`night`）和西街牌坊（`route`）。每个机位在 1280×720 下等地标和分块就绪并预热，
 再采 24 帧。用 `FRAMES` 改采样数。对比时两次设置要一致。输出目录里有逐帧 JSON 和 PNG，
 传入基线后还会生成 `report.html`，点击画面可切换前后截图。行人和步行视角有轻微动态变化。
 
-默认统计浏览器动画回调间隔。无硬件加速时两次都设 `SHOT_GL=swift`，每帧同步读回一个像素，
+脚本自动追加 verify 参数，固定 DPR 为 1，开启画布保留。默认统计浏览器动画回调间隔。无硬件加速时两次都设 `SHOT_GL=swift`，每帧同步读回一个像素，
 计时包含等待渲染和读回的时间。完整截图在采样后保存。用三角形和绘制次数看提交量，用平均值和 P95 检查实际耗时与慢帧。
 同机空闲时复测更可靠，24 帧只适合快速比较。服务地址和 Chromium 路径可用 `BENCH_URL`、`CHROMIUM` 指定。
 
 首帧从页面导航开始计时，允许地标仍在加载。GLB 大小取资源的 `encodedBodySize`，命中缓存时也可能有值。
-`tools/gl-meter.cjs` 通过 WebGL2 分配和释放调用统计缓冲区及 RGBA8/sRGB8_ALPHA8 纹理（含 mip 层）。
+`tools/gl-meter.cjs` 通过 WebGL2 分配和释放调用统计缓冲区及颜色和深度纹理（含 mip 层）。
 这是应用申请的存储量，不含浏览器、帧缓冲、驱动开销和 CPU 数据。未覆盖的分配格式会让测试报错。
 
 `route` 在同一页面从牌坊跳到远郊再返回，连续两次。每站记录驻留量、累计释放、地标状态、三角形和切换耗时。
@@ -68,31 +83,30 @@ node tools/shot.mjs <名字> '?mode=day|dusk|night[&cam=x,z,alt,yaw,pitch]' [等
 # 截图存 captures/<名字>.png, 同时打印 console/page 错误
 ```
 
-注意 tools/node_modules 是指向 ~/work/multica/node_modules 的软链（提供 playwright）。
-本机 `page.screenshot()` / CDP 截图对 WebGL 页面会超时，必须用 canvas.toDataURL；
-渲染器因此开了 `preserveDrawingBuffer: true`。
+截图调用与基准共享 `CHROMIUM`、`BENCH_URL` 和 `SHOT_GL`。等当前分块、地标与后处理就绪后再读取画布。
 
 ## 街景细节（全是程序化，无外部素材）
 
-代码按模块拆在 `web/js/`：`terrain.js`（DEM 网格 + 地面高程唯一真源）、`city.js`（建筑/屋顶/商铺/屋顶设备）、
-`roads.js`（路面/人行道/标线/树/路灯 + 路面查询）、`street.js`（灯笼/电线/行人/电动车/乡村电线杆）、
-`textures.js`（通用 Canvas 贴图）、`util.js`（坐标/哈希/合几何）。
+代码按模块拆在 `web/js/`：`terrain.ts`（DEM 网格 + 地面高程唯一真源）、`city.ts`（建筑/屋顶/商铺/屋顶设备）、
+`roads.ts`（路面/人行道/标线/树/路灯 + 路面查询）、`street.ts`（灯笼/电线/行人/电动车/乡村电线杆）、
+`textures.ts`（通用 Canvas 贴图）、`util.ts`（坐标/哈希/合几何）。
 
-西街沿街立面按墙面朝向与步行街距离筛选。`shopfront.js` 绘制八类店铺的日夜材质，招牌和店名为场景设计。
-`xijie.js` 将瓦檐、木廊、花箱和门窗构件按开间缩放，桌椅、遮阳伞和盆栽按路面高度摆放，外摆占地加入玩家碰撞。
+西街沿街立面按墙面朝向与步行街距离筛选。`shopfront.ts` 绘制八类店铺的日夜材质，招牌和店名为场景设计。
+`xijie.ts` 将瓦檐、木廊、花箱和门窗构件按开间缩放，桌椅、遮阳伞和盆栽按路面高度摆放，外摆占地加入玩家碰撞。
 近景物件以 16 米网格裁剪，距网格 62 米内显示，超过 70 米退出。远处保留店面贴图。
 浏览器打开 `?mode=day&cam=4110.2,-3167.8,2.2,0.46,0.09` 可复现店面机位，按 3 切换夜景。
 
-`visibility.js` 按空间网格裁剪静态表面和实例，远处灯笼只保留灯体。新增静态批次时在 `main.js` 用
+`visibility.ts` 按空间网格裁剪静态表面和实例，远处灯笼只保留灯体。新增静态批次时在 `main.ts` 用
 `visibility.surface(mesh)` 注册独占几何体的三角网格，或用 `visibility.track(mesh)` 注册实例。
 两者都要求顶点或实例矩阵已在世界坐标系内。可见集合会改写绘制索引或实例前缀，碰撞和地图继续使用完整世界数据。
 动态行人独立更新。
 
 ### 流式资源
 
-- 地形、OSM 和地标清单并行读取。地图、碰撞、程序化几何数据仍在 CPU 侧常驻。共享格点地形只重排索引。
+- `pipeline/pack_world.py` 调用共享的 TypeScript 路面算法，输出带内容指纹的底图和 256 米二进制块。底图包含两层高程、建筑、道路骨架、水系和地标清单，客户端保留碰撞查询所需的常驻数据。
+- 人行道、路缘、裙边与标线按块传输。Worker 负责请求、解压、校验和转移数据，主线程分帧挂载并在退出范围后释放几何。桌面默认 480 米，触屏设备 256 米，`?radius=750` 可在 192–1600 米之间调节。渲染统计见浏览器内的 `window.__stats.tiles`。
 - 建筑和道路按视野向 GPU 上传所需网格，独占各自的材质贴图。每个材质的顶点缓冲预留 25% 余量，空间不足时压实或扩容，低于半满时缩容。连续两帧没有可见网格时释放缓冲和贴图。白天释放夜景发光贴图，切回时复用 CPU 画布。
-- `loader.js` 异步加载独立 GLB，最多同时处理两个，按距离排队。180 米内预取，2 公里内按视锥加载，退出范围放宽到 300 米和 2.5 公里。离开后取消下载或释放模型资源。地标失败会记录错误，退出范围再进入时重试。
+- `loader.ts` 异步加载独立 GLB，最多同时处理两个，按距离排队。180 米内预取，2 公里内按视锥加载，退出范围放宽到 300 米和 2.5 公里。离开后取消下载或释放模型资源。地标失败会记录错误，退出范围再进入时重试。
 - 卸载时释放地标显存。CPU 只缓存最近一个无纹理、无骨骼、无实例或变形目标且几何数据不超过 8 MiB 的地标，回程可直接复用。
 - `window.__ready` 表示基础场景已出帧。检查 `window.__stats.stream` 的 `pending`、`active`、`loaded`、`reused`、`released`、`errors` 可确认地标加载、缓存命中、释放和失败情况。
 
@@ -181,4 +195,4 @@ python3 pipeline/build_world.py  # raw/merged.json -> web/world/osm.json
 ## 数据署名
 
 地图数据 © OpenStreetMap contributors (ODbL)。地形 SRTM（公共领域）。代码 MIT（见 LICENSE）。
-Three.js r160 为 MIT（© Three.js Authors），`web/vendor/three.module.js` 文件头保留其版权与 SPDX 标识。
+Three.js 为 MIT，版本及其他依赖见 `package-lock.json`。

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { clamp, lerp } from './util.js';
+import { clamp, lerp } from './util.ts';
 
-export function makePlayer(scene, surfaceAt, blocked, third) {
+export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number) => number, blocked: import("./world.ts").Blocked, third: boolean, jacket = 0x249c98) {
   const group = parent => {
     const g = new THREE.Group();
     parent.add(g);
@@ -10,7 +10,7 @@ export function makePlayer(scene, surfaceAt, blocked, third) {
   const root = group(scene), body = group(root);
   const cube = new THREE.BoxGeometry(), ball = new THREE.SphereGeometry(.5, 12, 8);
   const materials = new Map();
-  function part(parent, color, x, y, z, w, h, d, geo = cube) {
+  function part(parent, color, x, y, z, w, h, d, geo: THREE.BufferGeometry = cube) {
     if (!materials.has(color)) materials.set(color, new THREE.MeshStandardMaterial({
       color, roughness: .88, emissive: color, emissiveIntensity: .23,
     }));
@@ -20,7 +20,7 @@ export function makePlayer(scene, surfaceAt, blocked, third) {
     parent.add(m);
     return m;
   }
-  const skin = 0xf6b27e, jacket = 0x249c98, pants = 0x29334a, cap = 0xffb039;
+  const skin = 0xf6b27e, pants = 0x29334a, cap = 0xffb039;
   part(body, jacket, 0,.28,0, .46,.57,.29);
   part(body, pants, 0,.01,0, .4,.17,.26);
   part(body, skin, 0,.62,0, .16,.14,.16);
@@ -78,7 +78,8 @@ export function makePlayer(scene, surfaceAt, blocked, third) {
       if (zoom <= 1.2) { state.third = false; zoom = 1.6; }
     }
   }
-  function update(camera, dt, time, x, z, yaw, pitch, dx, dz, jump, vy, crouch, dip) {
+  function update(camera: THREE.PerspectiveCamera | null, dt: number, time: number, x: number, z: number,
+    yaw: number, pitch: number, dx: number, dz: number, jump: number, vy: number, crouch: boolean, dip: number) {
     if (!state.third) { show(false); facing = yaw; return; }
     const travel = Math.hypot(dx,dz);
     facing ??= yaw;
@@ -92,23 +93,25 @@ export function makePlayer(scene, surfaceAt, blocked, third) {
     duck = lerp(duck, crouch ? 1 : 0, 1-Math.exp(-12*dt));
     phase += travel * 4.1;
     const ground = surfaceAt(x,z), target = ground + 1.1 + jump - .32*duck;
-    const tilt = clamp(pitch-.145,-1.15,.23);
-    const bx = Math.sin(yaw)*Math.cos(tilt), bz = Math.cos(yaw)*Math.cos(tilt);
-    const wanted = zoom + .5*clamp((speed-2.4)/2.6,0,1);
-    distance = lerp(distance,wanted,1-Math.exp(-7*dt));
-    // 镜头碰墙立即收近，障碍消失后再平滑回弹。保留第一人称机位作狭小空间回退。
-    for (let d=.18; d<=distance+.18; d+=.16) {
-      const cx=x+bx*d, cz=z+bz*d;
-      if (blocked(cx,cz,.32) || target-Math.sin(tilt)*d < surfaceAt(cx,cz)+.36) {
-        distance = Math.max(0,d-.35);
-        break;
+    if (camera) {
+      const tilt = clamp(pitch-.145,-1.15,.23);
+      const bx = Math.sin(yaw)*Math.cos(tilt), bz = Math.cos(yaw)*Math.cos(tilt);
+      const wanted = zoom + .5*clamp((speed-2.4)/2.6,0,1);
+      distance = lerp(distance,wanted,1-Math.exp(-7*dt));
+      // 镜头碰墙立即收近，障碍消失后再平滑回弹。保留第一人称机位作狭小空间回退。
+      for (let d=.18; d<=distance+.18; d+=.16) {
+        const cx=x+bx*d, cz=z+bz*d;
+        if (blocked(cx,cz,.32) || target-Math.sin(tilt)*d < surfaceAt(cx,cz)+.36) {
+          distance = Math.max(0,d-.35);
+          break;
+        }
       }
+      if (distance < 1.05) { show(false); return; }
+      state.distance = distance;
+      camera.position.set(x+bx*distance,target-Math.sin(tilt)*distance,z+bz*distance);
+      camera.rotation.set(tilt,yaw,0,'YXZ');
     }
-    if (distance < 1.05) { show(false); return; }
     show(true);
-    state.distance = distance;
-    camera.position.set(x+bx*distance,target-Math.sin(tilt)*distance,z+bz*distance);
-    camera.rotation.set(tilt,yaw,0,'YXZ');
     root.position.set(x,ground+jump,z);
     root.rotation.y = facing;
     const hip = .93-.30*duck-dip-.035*stride*Math.abs(Math.sin(phase));
@@ -137,5 +140,19 @@ export function makePlayer(scene, surfaceAt, blocked, third) {
     shadow.quaternion.setFromUnitVectors(up,normal.normalize());
     shadow.material.opacity = 1/(1+jump*2);
   }
-  return {state, scroll, update, hide:()=>show(false)};
+  function remote(dt:number,time:number,p:THREE.Vector3,yaw:number,dx:number,dz:number) {
+    if (Math.hypot(dx,dz) < 0.001) facing = yaw;
+    update(null,dt,time,p.x,p.z,yaw,0,dx,dz,Math.max(0,p.y-surfaceAt(p.x,p.z)),0,false,0);
+  }
+  function dispose() {
+    root.removeFromParent();
+    shadow.removeFromParent();
+    cube.dispose();
+    ball.dispose();
+    for (const mat of materials.values()) mat.dispose();
+    shadow.material.map.dispose();
+    shadow.material.dispose();
+    shadow.geometry.dispose();
+  }
+  return {state, scroll, update, remote, dispose, hide:()=>show(false)};
 }

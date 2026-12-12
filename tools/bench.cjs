@@ -38,7 +38,9 @@ async function measure(browser, name) {
     });
   }, sync);
   try {
-    await page.goto(new URL(views[name], BENCH_URL).href);
+    const url = new URL(views[name], BENCH_URL);
+    url.searchParams.set('verify', '1');
+    await page.goto(url.href);
     await page.waitForFunction(() => window.__ready || document.querySelector('#lock').textContent.includes('加载失败'),
       null, { timeout: 90000 });
     const result = await page.evaluate(async ({ frames, sync, route }) => {
@@ -58,7 +60,7 @@ async function measure(browser, name) {
         do {
           await next();
           if (performance.now() - start > 60000) throw Error('等待资源超时');
-        } while (window.__stats.stream?.pending);
+        } while (window.__stats.stream?.pending || window.__stats.tiles?.pending);
         return (await next()) - start;
       };
       await settle();
@@ -75,6 +77,7 @@ async function measure(browser, name) {
       const snapshot = () => ({
         ...window.glMeter(), ...info.memory, triangles: info.render.triangles,
         position: window.camera.position.toArray(), stream: { ...window.__stats.stream },
+        tiles: { ...window.__stats.tiles },
         modelBytes: performance.getEntriesByType('resource')
           .filter(e => e.name.endsWith('.glb')).reduce((sum, e) => sum + e.encodedBodySize, 0),
       });
@@ -103,10 +106,18 @@ async function measure(browser, name) {
       assert(!c.unsupported && c.bufferBytes > 0 && c.textureBytes > 0 && c.triangles > 0,
         'WebGL 分配统计不完整或场景为空 ' + JSON.stringify(c));
       assert(!c.stream.errors, '地标加载失败');
+      if (stats.tiles) {
+        assert(!c.tiles.errors && !c.tiles.pending && c.tiles.active > 0, '分块未就绪 ' + JSON.stringify(c.tiles));
+        if (c.tiles.radius === 480) assert(c.tiles.active <= 36, '默认半径加载过多块');
+      }
     }
     if (name === 'route') {
       const [, far, back, far2, back2] = checkpoints;
       assert(far.position[0] === 9400 && back.position[0] === 3870 && back.modelBytes > 0);
+      if (stats.tiles) {
+        assert(far.tiles.released >= start.tiles.active && back2.tiles.loaded > back.tiles.loaded, '分块未按位置换入换出');
+        assert.equal(back2.tiles.active, start.tiles.active);
+      }
       if (stats.stream) {
         assert(start.stream.active && !far.stream.active && back.stream.active && !far2.stream.active && back2.stream.active);
         assert(far.freedBytes > start.freedBytes && back2.stream.loaded + back2.stream.reused >= 3 && back2.stream.released >= 2);

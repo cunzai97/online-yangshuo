@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { rng, hash, lerp, makeCanvas, canvasTexture } from './util.js';
+import { rng, hash, lerp, makeCanvas, canvasTexture } from './util.ts';
 
 export const PITCH = 3.5, FLOORH = 3.2, SHOPH = 3.6;
 const BAYS = 4, FLOORS = 4, S = 60;
@@ -165,7 +165,7 @@ export function facadeAtlas(styleIdx) {
         awning: R() < 0.22 ? ['#8c3a2e', '#2f5c7a', '#4c6b3a', '#7a6a3a'][Math.floor(R() * 4)] : null,
         curtain: R() < 0.55 ? ['rgba(236,228,210,0.55)', 'rgba(200,214,226,0.5)', 'rgba(226,196,196,0.5)'][Math.floor(R() * 3)] : null,
         curtainSide: R() < 0.5,
-        lit: R() < 0.55,
+        lit: (R() < 0.55) as boolean | string,
         litLow: null,
       };
       if (spec.lit) {
@@ -282,7 +282,7 @@ export function shopTexture(i) {
     c.strokeRect(7, 7, SHOP_W - 14, signH - 18);
   }
   const fs = name.length > 4 ? 40 : 48;
-  for (const [c, fg] of [[d, '#fdf3d6'], [n, '#fffaf0']]) {
+  for (const [c, fg] of [[d, '#fdf3d6'], [n, '#fffaf0']] as const) {
     c.fillStyle = fg;
     c.font = `bold ${fs}px "Noto Sans CJK SC","Microsoft YaHei","PingFang SC",system-ui,sans-serif`;
     c.textAlign = 'center'; c.textBaseline = 'middle';
@@ -296,7 +296,7 @@ export function shopTexture(i) {
   const bodyTop = signH + 6, bodyBot = SHOP_H - 8;
   if (variant === 1) {
     // 卷帘门
-    for (const [c, base] of [[d, '#8d9297'], [n, '#101316']]) {
+    for (const [c, base] of [[d, '#8d9297'], [n, '#101316']] as const) {
       c.fillStyle = base; c.fillRect(10, bodyTop, SHOP_W - 20, bodyBot - bodyTop);
       c.strokeStyle = c === d ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.04)'; c.lineWidth = 1;
       for (let y = bodyTop + 6; y < bodyBot; y += 8) { c.beginPath(); c.moveTo(10, y); c.lineTo(SHOP_W - 10, y); c.stroke(); }
@@ -384,7 +384,7 @@ export function signTexture(i) {
   }
   const chars = [...name];
   const fs = Math.min(58, Math.floor((H - 40) / chars.length) - 6);
-  for (const [c, fg] of [[d, '#fff6dc'], [n, '#ffffff']]) {
+  for (const [c, fg] of [[d, '#fff6dc'], [n, '#ffffff']] as const) {
     c.fillStyle = fg;
     c.font = `bold ${fs}px "Noto Sans CJK SC","Microsoft YaHei","PingFang SC",system-ui,sans-serif`;
     c.textAlign = 'center'; c.textBaseline = 'middle';

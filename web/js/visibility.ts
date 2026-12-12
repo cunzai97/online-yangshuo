@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { mergeGeos, makeCanvas, canvasTexture } from './util.js';
+import { mergeGeos, makeCanvas, canvasTexture } from './util.ts';
 
 // 只注册世界坐标下的静态物件。按格裁剪，按材质批量画，避免每个格子都增加一次 draw call。
-export function makeVisibility(scene) {
+export function makeVisibility(scene: THREE.Scene) {
   const frustum = new THREE.Frustum(), vp = new THREE.Matrix4();
   const batches = [];
 
@@ -23,7 +23,7 @@ export function makeVisibility(scene) {
   }
 
   // 只有可见格子或细节层发生变化才重填缓冲。切换距离留 8m 回差，避免临界点抖动。
-  function select(cells, mesh, position, distant, range) {
+  function select(cells, mesh, position?: THREE.Vector3, distant?: THREE.InstancedMesh, range?: number) {
     let changed = false;
     for (const cell of cells) {
       let target = null;
@@ -159,7 +159,7 @@ export function makeVisibility(scene) {
     });
   }
 
-  function track(mesh, size = 128, distant = null, range = 0) {
+  function track(mesh: THREE.InstancedMesh, size = 128, distant: THREE.InstancedMesh | null = null, range = 0) {
     if (!mesh.count) return;
     const matrices = mesh.instanceMatrix.clone();
     const colors = mesh.instanceColor?.clone();
@@ -201,13 +201,13 @@ export function makeVisibility(scene) {
   }
 
   // 灯芯向上下两端变暗，避开挂绳和铜盖。远近几何按相同的灯体高度取样。
-  function lanterns(mesh, radius, heightScale, color) {
+  function lanterns(mesh: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>, radius: number, heightScale: number, color: number[]) {
     if (!mesh.count) return;
     const geo = new THREE.IcosahedronGeometry(radius).scale(1, heightScale, 1);
     const low = new THREE.InstancedMesh(mergeGeos([{ geo, c: color }]), mesh.material, mesh.count);
     const [cv, ctx] = makeCanvas(4, 128);
     const light = ctx.createLinearGradient(0, 0, 0, 128);
-    for (const [y, hex] of [[0, '#000'], [0.11, '#711205'], [0.5, '#ff9550'], [0.89, '#711205'], [1, '#000']]) {
+    for (const [y, hex] of [[0, '#000'], [0.11, '#711205'], [0.5, '#ff9550'], [0.89, '#711205'], [1, '#000']] as const) {
       light.addColorStop(y, hex);
     }
     ctx.fillStyle = light;
@@ -226,7 +226,7 @@ export function makeVisibility(scene) {
     track(mesh, 32, low);
   }
 
-  function update(camera) {
+  function update(camera: THREE.PerspectiveCamera) {
     camera.updateMatrixWorld();
     frustum.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (const batch of batches) batch(camera.position);

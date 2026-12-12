@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { hash, lerp, clamp, pushTri, pushTriUp, mkMesh, makeCanvas, canvasTexture } from './util.js';
-import { asphaltTexture, sidewalkTexture, slabTexture, concreteTexture, dirtTexture } from './textures.js';
+import { hash, lerp, clamp, pushTri, pushTriUp, mkMesh, makeCanvas, canvasTexture } from './util.ts';
+import { asphaltTexture, sidewalkTexture, slabTexture, concreteTexture, dirtTexture } from './textures.ts';
 
 // 与 pipeline/build_world.py 的 TOWN_X/TOWN_Z 一致: 只有城区才铺人行道
 const TOWN_X = [3200, 6800], TOWN_Z = [-5200, -1200];
@@ -11,7 +11,8 @@ const SW_W = 3.85;           // 人行道宽 (SW_IN + SW_W = 4.0 = pipeline 的 
 const CELL = 16;             // 路面查询网格
 const bag = () => ({ pos: [], uv: [], nor: [] });
 
-export function buildRoads(osm, ground, blocked) {
+// 烘焙和客户端共用路段与横断面算法，分块边界不重新算接缝。
+export function prepareRoads(osm: import("./world.ts").World, ground: import("./world.ts").Ground, bake: boolean) {
   const { groundY } = ground;
   const meta = osm.meta || {};
   const PED_SETBACK = meta.pedSetback ?? 2.5;
@@ -186,13 +187,13 @@ export function buildRoads(osm, ground, blocked) {
       const uvOf = (o, d, u0, uw, vw) => [u0 + (o + W) / uw, d / vw];
       const d0 = a.dist, d1 = b.dist;
 
-      if (ped) {
+      if (!bake && ped) {
         for (let k = 0; k < offs.length - 1; k++) {
           const o0 = offs[k], o1 = offs[k + 1];
           quad(cob, s, 0, 1, o0, o1, 0,
             uvOf(o0, d0, 0, 8, 8), uvOf(o1, d0, 0, 8, 8), uvOf(o1, d1, 0, 8, 8), uvOf(o0, d1, 0, 8, 8));
         }
-      } else {
+      } else if (!bake) {
         const dirtRoad = cls === 'track' || tier >= 5;
         const b2 = dirtRoad ? dirt : asph;
         for (let k = 0; k < offs.length - 1; k++) {
@@ -202,7 +203,7 @@ export function buildRoads(osm, ground, blocked) {
         }
       }
 
-      if (hasSW) {
+      if (bake && hasSW) {
         // 人行道铺装 + 路缘石立面 + 外沿裙边
         // 人行道从车行带边缘(hw)起铺: 若从 swIn 起铺, 4.0~4.15m 会漏一条地形缝
         for (const sgn of [1, -1]) {
@@ -223,7 +224,7 @@ export function buildRoads(osm, ground, blocked) {
           pushTri(curb, [E[0], gE, E[2]], F, E, [0, 0], [len / 2, 1], [0, 1]);
           for (let k = 0; k < 12; k++) curb.col.push(0.72, 0.72, 0.72);
         }
-      } else if (!ped) {
+      } else if (bake && !ped) {
         // 城外道路: 两侧裙边盖住贴地缝隙
         for (const sgn of [1, -1]) {
           const co = sgn * W;
@@ -236,7 +237,7 @@ export function buildRoads(osm, ground, blocked) {
       }
 
       // 标线: 中心黄虚线 + 白色边线
-      if (!ped && !minor && rd.w >= 7) {
+      if (bake && !ped && !minor && rd.w >= 7) {
         const mk = (o0, o1, col) => {
           const c = col ? [1, 1, 1] : [0.95, 0.75, 0.15];
           const n0 = mark.pos.length / 3;
@@ -257,9 +258,9 @@ export function buildRoads(osm, ground, blocked) {
       }
 
       // 行道树 / 路灯落点(城区, 避开路口)
-      if (hasSW && blocked) {
+      if (!bake && hasSW) {
         const span = d1 - d0;
-        for (const [every, off, sink] of [[13, swOut - 0.7, treeSpots], [27, hw + 0.55, lampSpots]]) {
+        for (const [every, off, sink] of [[13, swOut - 0.7, treeSpots], [27, hw + 0.55, lampSpots]] as const) {
           for (let k = Math.floor(d0 / every); k * every < d1; k++) {
             const e = k * every;
             if (e < d0 + 0.5 || e > d1 - 0.5 || span < 1) continue;
@@ -307,6 +308,11 @@ export function buildRoads(osm, ground, blocked) {
     return false;
   };
 
+  return { asph, dirt, cob, walk, curb, mark, treeSpots, lampSpots, surfaceAt, walkAt, onAsphalt, segs, pt };
+}
+
+export function buildRoads(osm: import("./world.ts").World, ground: import("./world.ts").Ground, blocked: import("./world.ts").Blocked) {
+  const { asph, dirt, cob, treeSpots, lampSpots, surfaceAt, walkAt, onAsphalt, segs, pt } = prepareRoads(osm, ground, false);
   // ---- 行道树 ----
   const trees = treeSpots.filter(([x, y, z, side, s]) => !onAsphalt(x, z, s) && !(blocked && blocked(x, z, 0.6)));
   const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
@@ -372,17 +378,14 @@ export function buildRoads(osm, ground, blocked) {
   add(asph, new THREE.MeshStandardMaterial({ map: asphaltTexture(), roughness: 0.93 }));
   add(dirt, new THREE.MeshStandardMaterial({ map: dirtTexture(), roughness: 1 }));
   add(cob, new THREE.MeshStandardMaterial({ map: slabTexture(), roughness: 0.8 }));
-  add(walk, new THREE.MeshStandardMaterial({ map: sidewalkTexture(), roughness: 0.9 }));
-  add(curb, new THREE.MeshStandardMaterial({
-    map: concreteTexture(), roughness: 0.95, vertexColors: true, side: THREE.DoubleSide,
-  }));
-  const markMat = new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-  });
-  add(mark, markMat);
+  const detailMaterials = [
+    new THREE.MeshStandardMaterial({ map: sidewalkTexture(), roughness: 0.9 }),
+    new THREE.MeshStandardMaterial({ map: concreteTexture(), roughness: 0.95, vertexColors: true, side: THREE.DoubleSide }),
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+  ];
 
   return {
-    meshes, trunkMesh, crownMesh, poleMesh, armMesh, headMesh, glowMesh, headMat, glowMat,
+    meshes, detailMaterials, trunkMesh, crownMesh, poleMesh, armMesh, headMesh, glowMesh, headMat, glowMat,
     surfaceAt, walkAt, onAsphalt, segs,
     stats: { segs: segs.length, trees: trees.length, lamps: lamps.length },
   };

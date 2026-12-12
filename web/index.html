@@ -2,6 +2,7 @@
 <html lang="zh">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>网上阳朔 · DEMO</title>
 <style>
   html, body { margin: 0; padding: 0; overflow: hidden; background: #000; }
@@ -12,6 +13,8 @@
   }
   #hud b { font-size: 17px; }
   #street { color: #ffd98a; }
+  #perf { position:fixed;right:14px;bottom:42px;max-width:80%;padding:10px 14px;color:#ffe9bf;background:#10232bd9;border-radius:8px;z-index:11;font:13px/1.6 monospace;white-space:pre-wrap;pointer-events:none }
+  #quality { color:#ffd98a }
   #credit {
     position: fixed; right: 12px; bottom: 8px; color: rgba(255,255,255,.5); z-index: 10;
     font: 11px system-ui, sans-serif; pointer-events: none;
@@ -28,13 +31,10 @@
   <b>网上阳朔 · DEMO</b> <span id="modeName"></span><br>
   <span id="street"></span><br>
   点击画面锁定鼠标 · WASD 走动 · Shift 跑 · 空格 跳 · C 蹲 · V 步行/飞行 · 1/2/3 白天/黄昏/夜 · Esc 释放<br>
-  F 第一/第三人称 · 滚轮调镜头 · M 地图（滚轮缩放，点击传送）
+  <span id="room"></span> · G 画质（<span id="quality"></span>） · P 性能 · F 第一/第三人称 · 滚轮调镜头 · M 地图（滚轮缩放，点击传送）
 </div>
 <div id="credit">地图数据 © OpenStreetMap contributors (ODbL) · 地形 SRTM · Three.js</div>
 <div id="lock">点击进入 网上阳朔 · 西街</div>
-<script type="importmap">
-{ "imports": { "three": "./vendor/three.module.js" } }
-</script>
-<script type="module" src="./main.js"></script>
+<script type="module" src="./main.ts"></script>
 </body>
 </html>

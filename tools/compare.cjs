@@ -16,11 +16,11 @@ function routeTable(a, b) {
     const c = b.checkpoints[i];
     return `<tr><th>${label}</th><td>${size(a.checkpoints[i])}</td><td>${size(c)}</td>
       <td>${duration(a.checkpoints[i])} → ${duration(c)}</td>
-      <td>${c.stream.active ?? '—'}</td><td>${c.stream.released ?? '—'}</td>
+      <td>${c.tiles?.active ?? '—'}</td><td>${c.stream.active ?? '—'}</td><td>${c.stream.released ?? '—'}</td>
       <td>${c.stream.reused ?? '—'}</td></tr>`;
   });
   return `<h3>跨区驻留变化 · MiB</h3><table><thead><tr><th>位置</th><th>基线</th><th>本次</th>
-    <th>切换耗时 · 秒</th><th>在场</th><th>累计卸载</th><th>缓存命中</th></tr></thead><tbody>${rows.join('')}</tbody></table>
+    <th>切换耗时 · 秒</th><th>分块</th><th>地标</th><th>累计卸载</th><th>缓存命中</th></tr></thead><tbody>${rows.join('')}</tbody></table>
     <p>固定机位采样结束后连续往返两次。切换耗时按基线 → 本次显示，从设置位置到请求结束后再出一帧，至少两帧，含渲染。最后三列是本次地标计数，截图取自出发点。</p>`;
 }
 
@@ -64,7 +64,7 @@ function compare(before, after, cases) {
     @media(max-width:560px){body{font-size:12px}}
     </style><h1>阳朔漫游 · 性能对比</h1>
     <p>基线 ${escape(before)} → 本次 ${escape(after)}。三角形和绘制次数取每帧中位数。点击画面切换前后，行人位置可能变化。</p>
-    <p>首帧允许地标仍在加载，稳定帧等地标就绪后采集。GLB 按资源体大小统计。显存按 WebGL 缓冲区和二维纹理分配估算，含 mip 层，不含帧缓冲和驱动开销。</p>
+    <p>首帧允许分块和地标仍在加载，稳定帧等二者就绪后采集。GLB 按资源体大小统计。显存按 WebGL 缓冲区和二维纹理分配估算，含 mip 层，不含默认帧缓冲和驱动开销。</p>
     ${sections.join('')}</html>`);
   console.log(path);
 }

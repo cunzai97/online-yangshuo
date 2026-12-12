@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { hash, lerp } from './util.js';
-import { groundDetailTexture } from './textures.js';
+import { hash, lerp } from './util.ts';
+import { groundDetailTexture } from './textures.ts';
 
 // 地面高程唯一真源: 与地形网格完全一致的三角形插值(对角线 b-d), 路面/建筑/行人/玩家都用它
-export function makeGround(t) {
+export function makeGround(t: import("./world.ts").Terrain) {
   const { cols, rows, h, size_m } = t;
   const dx = size_m.x / (cols - 1), dz = size_m.z / (rows - 1);
   const sampler = (arr) => (x, z) => {
@@ -25,7 +25,7 @@ export function makeGround(t) {
 }
 
 // 城区判定: 120m 网格里建筑数 >= 3 的格子(再外扩一圈), 用来决定人行道/行道树/路灯
-export function makeTownMask(osm) {
+export function makeTownMask(osm: import("./world.ts").World) {
   const C = 120;
   const cnt = new Map();
   for (const b of osm.buildings) {
@@ -52,7 +52,7 @@ function vnoise(x, z) {
   return lerp(lerp(a, b, u), lerp(c, d, u), v);
 }
 
-export function buildTerrain(t, ground) {
+export function buildTerrain(t: import("./world.ts").Terrain, ground: import("./world.ts").Ground) {
   const { cols, rows, h, dx, dz } = ground;
   const pos = new Float32Array(cols * rows * 3), col = new Float32Array(cols * rows * 3);
   const uv = new Float32Array(cols * rows * 2);

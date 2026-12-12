@@ -1,4 +1,4 @@
-import { makeCanvas, canvasTexture, rng } from './util.js';
+import { makeCanvas, canvasTexture, rng } from './util.ts';
 
 // 匾额、漆木、店内陈列色。门框从 160 到 352 像素，门楣离地 2.17m，与立体门柱对齐。
 const shops = [
@@ -12,7 +12,7 @@ const shops = [
   ['山水书屋', '#464e35', '#694633', '#87a077'],
 ];
 
-export function shopfront(i) {
+export function shopfront(i: number) {
   const [name, lacquer, wood, accent] = shops[i];
   // 日照、发光两次绘制用同一个种子，窗格、货品的轮廓重合。
   function paint(lit) {

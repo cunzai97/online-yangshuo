@@ -1,0 +1,30 @@
+{
+  "name": "online-yangshuo",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "world": "python3 pipeline/pack_world.py",
+    "dev": "npm run world && vite",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run world && npm run typecheck && vite build",
+    "start": "node server/index.mjs",
+    "bench": "node tools/bench.cjs",
+    "test:online": "node tools/online.cjs"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "@hono/node-server": "2.1.11",
+    "hono": "^4.12.0",
+    "n8ao": "2.1.1",
+    "postprocessing": "6.39.6",
+    "three": "0.187.0",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0",
+    "playwright": "^1.56.0",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.2"
+  }
+}

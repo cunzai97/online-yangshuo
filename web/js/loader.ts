@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { GLTFLoader } from '../vendor/GLTFLoader.js';
-import { mergeGeometries } from '../vendor/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // 单个静态地标内部合批，保留不同地标之间的视锥裁剪。
 function batchLandmark(root) {
@@ -27,7 +27,7 @@ function batchLandmark(root) {
 // 每次独立解析一份 GLB，资源不和其他地标或程序化城市共享。
 function release(root) {
   root.removeFromParent();
-  const resources = new Set();
+  const resources = new Set<{dispose(): void}>();
   let bytes = 0;
   let reusable = true;
   root.traverse(node => {
@@ -38,35 +38,36 @@ function release(root) {
     if (!node.material) return;
     for (const mat of [node.material].flat()) {
       resources.add(mat);
-      for (const v of Object.values(mat)) if (v?.isTexture) resources.add(v);
+      for (const v of Object.values(mat)) if (v instanceof THREE.Texture) resources.add(v);
     }
   });
   for (const r of resources) {
-    if (r.isBufferGeometry) {
+    if (r instanceof THREE.BufferGeometry) {
       bytes += r.index?.array.byteLength || 0;
-      for (const attr of Object.values(r.attributes)) bytes += attr.array.byteLength;
+      for (const name of Object.keys(r.attributes)) bytes += r.getAttribute(name).array.byteLength;
     }
     r.dispose();
-    if (r.isTexture) {
+    if (r instanceof THREE.Texture) {
       reusable = false;
-      r.image?.close?.();
+      if (r.image instanceof ImageBitmap) r.image.close();
     }
   }
   return reusable && bytes <= 8 * 1024 * 1024;
 }
 
-export function makeLandmarks(scene, ground, list) {
+export function makeLandmarks(scene: THREE.Scene, ground: import("./world.ts").Ground, list: import("./world.ts").Landmark[]) {
   const loader = new GLTFLoader();
   const stats = { active: 0, pending: 0, loaded: 0, reused: 0, released: 0, errors: 0 };
   const entries = list.map(({ id, at: [x, z], rot = 0 }) => ({
     url: new URL(`models/${id}.glb`, document.baseURI),
     position: new THREE.Vector3(x, ground.groundY(x, z), z),
-    yaw: THREE.MathUtils.degToRad(rot),
+    yaw: THREE.MathUtils.degToRad(rot), distance: Infinity, failed: false,
+    root: null as THREE.Group | null, request: null as AbortController | null,
   }));
   let inflight = 0;
   // 仅留最近一个小型无纹理地标的 CPU 副本。Three.js 会在重新入场时上传已释放的缓冲。
   let cached = null;
-  async function load(e) {
+  async function load(e: typeof entries[number]) {
     const request = e.request = new AbortController();
     inflight++;
     try {
@@ -94,7 +95,7 @@ export function makeLandmarks(scene, ground, list) {
     }
   }
   const sphere = new THREE.Sphere();
-  function update(position, frustum) {
+  function update(position: THREE.Vector3, frustum: THREE.Frustum) {
     const queue = [];
     for (const e of entries) {
       e.distance = position.distanceTo(e.position);

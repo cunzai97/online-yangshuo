@@ -6,7 +6,7 @@ const MARGIN = 300;
 const CORE_C = 120, CORE_MIN = 15; // 120m 格 >=15 栋才算连续城区: 阈值太低村庄(3~9栋)会混进范围
 const Z = (q) => q[q.length - 1];
 
-export function makeWorldMap(osm, content) {
+export function makeWorldMap(osm: import("./world.ts").World, content: import("./world.ts").Landmark[]) {
   const cnt = new Map();
   const cen = (b) => {
     let cx = 0, cz = 0;

@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 
-export const hash = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
-export const lerp = (a, b, t) => a + (b - a) * t;
-export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+export const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+export const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 // 确定性随机数(贴图/布局必须可复现, 否则每次刷新街景都不一样)
-export function rng(seed) {
+export function rng(seed: number) {
   let s = seed >>> 0;
   return () => {
     s = (s + 0x6D2B79F5) >>> 0;
@@ -16,13 +16,13 @@ export function rng(seed) {
   };
 }
 
-export function makeCanvas(w, h) {
+export function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
   return [cv, cv.getContext('2d')];
 }
 
-export function canvasTexture(cv, { repeat = true, aniso = 8 } = {}) {
+export function canvasTexture(cv: HTMLCanvasElement, { repeat = true, aniso = 8 } = {}) {
   const t = new THREE.CanvasTexture(cv);
   t.wrapS = t.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
@@ -49,7 +49,7 @@ export function pushTriUp(bag, p1, p2, p3, uv1, uv2, uv3) {
   else pushTri(bag, p1, p3, p2, uv1, uv3, uv2);
 }
 
-export function mkMesh(bag, mat) {
+export function mkMesh(bag, mat: THREE.Material) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(bag.pos, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(bag.uv, 2));
@@ -60,7 +60,7 @@ export function mkMesh(bag, mat) {
 }
 
 // 把几个几何体按各自变换烘成一个带顶点色的几何体(没有 BufferGeometryUtils, 自己拼)
-export function mergeGeos(list) {
+export function mergeGeos(list: {geo: THREE.BufferGeometry; m?: THREE.Matrix4; c?: number[]}[]) {
   const pos = [], nor = [], col = [], index = [];
   for (const { geo, m, c = [1, 1, 1] } of list) {
     const g = geo.clone();

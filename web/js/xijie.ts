@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { hash, makeCanvas, mergeGeos, rng } from './util.js';
+import { hash, makeCanvas, mergeGeos, rng } from './util.ts';
 
 // 以 5m 店面为母版。局部 +Z 朝街，X 轴按开间缩放；桌椅等保持实际尺寸。
 function model(draw) {
@@ -115,12 +115,12 @@ function groundPatch(roads, x, z, yaw, width, depth) {
   return patch.setPosition(x, roads.surfaceAt(x, z) + 0.025, z);
 }
 
-export function buildXijie(fronts, roads, poleSpots, blocked) {
-  const obstacles = [], meshes = [], shadows = [], pools = [];
+export function buildXijie(fronts: import("./world.ts").Front[], roads: ReturnType<typeof import("./roads.ts").buildRoads>, poleSpots: number[][], blocked: import("./world.ts").Blocked) {
+  const obstacles: import("./world.ts").Footprint[] = [], meshes: THREE.InstancedMesh[] = [], shadows: THREE.Matrix4[] = [], pools: THREE.Matrix4[] = [];
   const groups = Array.from({ length: 7 }, () => []);
   for (const { cx, cz, nx, nz, bw, y0, seed, variant, clearance } of fronts) {
     const yaw = Math.atan2(nx, nz);
-    const at = (x, z) => [cx + nz * x + nx * z, cz - nx * x + nz * z];
+    const at = (x: number, z: number): [number, number] => [cx + nz * x + nx * z, cz - nx * x + nz * z];
     const place = (id, x, y, z, scale = 1) => {
       const [wx, wz] = at(x, z);
       groups[id].push(new THREE.Matrix4().makeRotationY(yaw)

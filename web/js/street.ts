@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { hash, lerp, clamp, mergeGeos } from './util.js';
+import { hash, lerp, clamp, mergeGeos } from './util.ts';
 
 const TOWN_X = [3200, 6800], TOWN_Z = [-5200, -1200];
 const inTown = (x, z) => x >= TOWN_X[0] && x <= TOWN_X[1] && z >= TOWN_Z[0] && z <= TOWN_Z[1];
@@ -38,7 +38,7 @@ function at(line, s) {
   };
 }
 
-export function buildStreet(osm, ground, roads, blocked) {
+export function buildStreet(osm: import("./world.ts").World, ground: import("./world.ts").Ground, roads: ReturnType<typeof import("./roads.ts").buildRoads>, blocked: import("./world.ts").Blocked) {
   const { groundY } = ground;
   const { surfaceAt, onAsphalt } = roads;
   const meshes = [];

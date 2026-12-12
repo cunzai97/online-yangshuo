@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { shopfront } from './shopfront.js';
-import { hash, clamp, pushTri, pushTriUp, mkMesh, mergeGeos } from './util.js';
+import { shopfront } from './shopfront.ts';
+import { hash, clamp, pushTri, pushTriUp, mkMesh, mergeGeos } from './util.ts';
 import {
   PITCH, FLOORH, SHOPH, CELL_AC, CELL_BALCONY,
   facadeAtlas, shopTexture, signTexture, roofFlatTexture, roofTileTexture, concreteTexture, railTexture, awningTexture,
-} from './textures.js';
+} from './textures.ts';
 
 const FAC_STYLES = 7, SHOP_STYLES = 18, SIGN_STYLES = 8;
 // 与 shopfront 的八类门面一一对应，复用米粉、啤酒鱼、客栈和咖啡灯箱。
@@ -12,7 +12,7 @@ const WEST_SIGNS = [1, 8, 0, 2, 7, 9, 10, 11];
 const BAYS = 4, FLOORS = 4;
 
 // 竖直墙四边形: front=true 表示 (A,B,C) 从外侧看是逆时针
-function wallQuad(bag, ax, az, bx, bz, y0, y1, ua, ub, v0, v1, nx, nz, c0, c1, front, rgb) {
+function wallQuad(bag, ax, az, bx, bz, y0, y1, ua, ub, v0, v1, nx, nz, c0, c1, front, rgb?: number[]) {
   const A = [ax, y0, az], B = [bx, y0, bz], C = [bx, y1, bz], D = [ax, y1, az];
   const uvA = [ua, v0], uvB = [ub, v0], uvC = [ub, v1], uvD = [ua, v1];
   const put = (p, uv, c) => {
@@ -23,11 +23,11 @@ function wallQuad(bag, ax, az, bx, bz, y0, y1, ua, ub, v0, v1, nx, nz, c0, c1, f
   else { put(A, uvA, c0); put(C, uvC, c1); put(B, uvB, c0); put(A, uvA, c0); put(D, uvD, c1); put(C, uvC, c1); }
 }
 
-export function buildCity(osm, ground) {
+export function buildCity(osm: import("./world.ts").World, ground: import("./world.ts").Ground) {
   const { groundY } = ground;
   const atlases = Array.from({ length: FAC_STYLES }, (_, i) => facadeAtlas(i));
   const fac = Array.from({ length: FAC_STYLES }, () => ({ pos: [], uv: [], nor: [], col: [] }));
-  const fronts = [];
+  const fronts: import("./world.ts").Front[] = [];
   const shp = Array.from({ length: SHOP_STYLES + WEST_SIGNS.length }, () => ({ pos: [], uv: [], nor: [] }));
   const flat = { pos: [], uv: [], nor: [] };
   const tile = { pos: [], uv: [], nor: [] };
@@ -344,7 +344,7 @@ export function buildCity(osm, ground) {
 
   const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), euler = new THREE.Euler();
   const up = new THREE.Vector3(0, 1, 0), pos = new THREE.Vector3(), scl = new THREE.Vector3(), col = new THREE.Color();
-  const mkInst = (geo, mat, list, fn, colorFn) => {
+  const mkInst = (geo, mat, list, fn, colorFn?: Function) => {
     const im = new THREE.InstancedMesh(geo, mat, list.length);
     list.forEach((it, i) => {
       fn(it, i);

@@ -36,23 +36,32 @@ module.exports = function installMeter() {
   });
   watch('deleteBuffer', buffer => resize('bufferBytes', buffer, 0));
 
-  // r160 的 CanvasTexture 和普通图片均走 texStorage2D，非方形贴图逐级计算 mip。
-  watch('texStorage2D', function (target, levels, format, width, height) {
-    if (target !== this.TEXTURE_2D || (format !== this.RGBA8 && format !== this.SRGB8_ALPHA8)) {
+  // r187 的中间渲染目标和后处理还会分配颜色、深度和半浮点贴图。
+  function texture(target, levels, format, width, height) {
+    const stride = format === this.RGBA16F ? 8 :
+      [this.RGBA8, this.SRGB8_ALPHA8, this.R32F, this.RG16F, this.DEPTH_COMPONENT24,
+        this.DEPTH_COMPONENT32F].includes(format) ? 4 : 0;
+    if (target !== this.TEXTURE_2D || !stride) {
       stats.unsupported++;
       return;
     }
     let bytes = 0;
     for (let i = 0; i < levels; i++) {
-      bytes += width * height * 4;
+      bytes += width * height * stride;
       width = Math.max(1, width >> 1);
       height = Math.max(1, height >> 1);
     }
     resize('textureBytes', this.getParameter(this.TEXTURE_BINDING_2D), bytes);
+  }
+  watch('texStorage2D', texture);
+  watch('texImage2D', function (target, level, format, width, height) {
+    if (width === 1 && height === 1 && format === this.RGBA) return;
+    if (level !== 0 || typeof width !== 'number') return stats.unsupported++;
+    texture.call(this, target, 1, format, width, height);
   });
   watch('deleteTexture', texture => resize('textureBytes', texture, 0));
   // 忽略 Three.js 初始化的 1×1 空纹理，出现其它分配路径时标记统计不完整。
-  for (const method of ['texImage2D', 'texImage3D', 'texStorage3D']) {
+  for (const method of ['texImage3D', 'texStorage3D']) {
     watch(method, (target, level, format, w, h) => {
       if (w !== 1 || h !== 1) stats.unsupported++;
     });
