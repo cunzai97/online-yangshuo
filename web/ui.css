@@ -13,39 +13,74 @@ kbd {display:inline-block;min-width:19px;text-align:center;border:1px solid #fff
 #lock {position:fixed;inset:0;z-index:50;display:grid;place-items:center;color:var(--cream);background:radial-gradient(ellipse at 50% 20%,#36655b,#142e31);letter-spacing:2px;padding:20px}
 #hud {position:fixed;inset:0;pointer-events:none;z-index:10}
 #hud button,#stick {pointer-events:auto}
-header,.actions,nav,.location,.submit {display:flex;align-items:center}
-header {justify-content:space-between;padding:18px 20px;gap:8px}
-.actions {gap:9px}
-.location {padding:9px 12px;gap:10px}
-.location strong {font:700 18px/1.2 "Songti SC",serif;letter-spacing:2px}
-#street {display:block;font-size:12px;color:#d1dfd6}
-.seal {width:41px;height:41px}
-.location button {padding:8px 2px 8px 13px;border-left:1px solid #fff3;color:var(--sun)}
-.actions button {padding:11px 15px}
-#myName,#room,#street {text-overflow:ellipsis;overflow:hidden;white-space:nowrap;max-width:19vw}
-#myName,#room {max-width:min(17vw,175px)}
-[data-key="KeyI"] svg,[data-key="KeyL"] svg {color:#9fe4cc}
+#openMenu,dialog button {-webkit-tap-highlight-color:transparent}
+.submit {display:flex;align-items:center}
+#openMenu {position:absolute;top:max(16px,env(safe-area-inset-top));left:max(16px,env(safe-area-inset-left));gap:10px;padding:6px 15px 6px 7px;border-radius:28px;background:#0e2929de;backdrop-filter:blur(10px)}
+#openMenu .seal {width:32px;height:32px;stroke:none}
+#street,#place,.people b {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#street {max-width:46vw;font:700 16px/1.3 "Songti SC",serif;letter-spacing:1px;border-right:1px solid #fff4;padding-right:12px}
+body:has(dialog[open]) #hud {visibility:hidden}
 #hud button:hover,#closeMap:hover {background:#245350;color:var(--sun)}
-#toast,#guide,nav,#closeMap {position:fixed;left:50%;transform:translateX(-50%)}
-#toast {top:14%;padding:11px 18px;text-align:center;max-width:90vw;color:var(--sun)}
-#guide {bottom:94px;display:flex;align-items:center;gap:10px;padding:6px 14px;white-space:nowrap;background:#0a1c20b8;font-size:12px;border:none}
+#toast,#guide,#vehicleHint,#shopTools,#closeMap {position:fixed;left:50%;transform:translateX(-50%);bottom:28px}
+#toast {top:12%;bottom:auto;width:max-content;max-width:90vw;padding:10px 16px;text-align:center;color:var(--sun)}
+#guide {display:flex;align-items:center;gap:8px;padding:8px 15px;white-space:nowrap;background:#0a1c20b8;font-size:12px;border:none}
 #guide i {width:3px;height:3px;border-radius:50%;background:var(--sun)}
-nav {bottom:26px;gap:1px;padding:5px;max-width:99vw}
-nav button {padding:11px 14px;border-radius:10px}
-nav svg {color:#ffdc9d}
-#motion {position:fixed;bottom:92px;left:20px;padding:9px 15px;line-height:1;font-size:12px}
+#motion {position:fixed;bottom:24px;left:20px;padding:10px 14px;line-height:1;font-size:12px}
 #motion strong {font-size:22px;color:var(--sun);font-variant-numeric:tabular-nums}
-#motion span {margin-left:12px;opacity:.8}
+#motion span {margin-left:6px;padding-left:12px;border-left:1px solid #fff4;font-size:14px}
 #perf {position:fixed;right:15px;top:88px;max-width:80%;padding:10px 14px;color:#ffe9bf;z-index:11;font:12px/1.6 monospace;white-space:pre-wrap;pointer-events:none}
 #credit {position:absolute;bottom:5px;right:12px;color:#fff9;font-size:10px;text-shadow:0 1px 3px #000}
 #closeMap {z-index:31;padding:11px 17px;bottom:20px}
-#touchAction,#stick {display:none}
+#touchAction,#touchLift,#stick {display:none}
 dialog {position:fixed;max-height:94dvh;width:min(810px,95vw);max-width:none;border:0;padding:0;background:var(--cream);color:inherit;border-radius:24px;box-shadow:0 24px 112px #08191973;overscroll-behavior:contain}
 dialog::backdrop {background:#061e25a3}
 .close {position:absolute;top:17px;right:17px;width:33px;height:33px;border-radius:50%;background:#eaece2;color:#375b53;z-index:1}
 .close:hover,.cancel:hover {background:#dde5d9}
 h2,h3,h4,p,dl,dd {margin:0}
 h2,h3 {font:700 26px/1.3 "Songti SC","STSong",serif;letter-spacing:2px}
+#menu {inset:0 auto auto 0;margin:max(16px,env(safe-area-inset-top)) 0 0 max(16px,env(safe-area-inset-left));width:min(388px,calc(100vw - 32px));max-height:calc(100dvh - 32px);background:#fffaf0}
+#menu::backdrop {background:linear-gradient(90deg,#051f23a8,#0c202345 65%,#0c202332)}
+#menu header {height:124px;padding:22px 24px;background:#f8e8c7 url("./river.svg") center bottom/100% 100% no-repeat}
+#menu h2 {font-size:29px;letter-spacing:3px}
+#menu header div {display:flex;align-items:center;gap:6px;color:#345954;margin-top:6px;font-size:13px;letter-spacing:1px}
+#place {max-width:8em}
+#menu .close {background:#fffaf0de;box-shadow:0 1px 6px #183e3526}
+#menu .close:hover {background:white}
+nav {padding:12px 18px 15px}
+nav button {border-radius:12px;min-height:44px;font-weight:600;gap:9px}
+nav button:enabled:hover {background:#eee9d9}
+nav button:enabled:active {background:#e2e6d6}
+nav svg {color:var(--green);stroke-width:1.7}
+nav kbd {color:#557065;background:#fffdf5aa;border-color:#50685544;font-size:10px;min-width:18px;line-height:16px;padding:0 3px}
+.people,.travel,.time {display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
+.people {gap:8px}
+.people button {padding:10px 8px;justify-content:start;min-width:0}
+.people svg {width:33px;height:33px;padding:7px;border-radius:50%;background:#e1eddf}
+.people button+button svg {color:#995320;background:#fae4bf}
+.people button>span {font-weight:400;text-align:left;min-width:0;font-size:12px;color:#627469}
+.people b {display:block;color:#173f39;font-size:14px}
+.people kbd,.settings span,.settings button[data-key="KeyH"] kbd {margin-left:auto}
+.travel {gap:8px;margin:9px 0 19px}
+.travel button {position:relative;flex-direction:column;gap:6px;height:84px;padding-top:10px;background:#e9efe2}
+.travel button:nth-child(2) {background:#f7e7ce}
+.travel button:nth-child(2) svg {color:#985029}
+.travel button:nth-child(3) {background:#f7edd1}
+.travel button:nth-child(3) svg {color:#926321}
+.travel button:nth-child(4) {background:#e3eeeb}
+.travel button.ready {background:#ffd78c}
+.travel svg {width:26px;height:26px}
+.travel kbd {position:absolute;top:5px;right:5px;border:none;background:none}
+.time {gap:4px;margin-bottom:10px;padding:4px;background:#edece1;border-radius:15px}
+.time button {min-height:37px;color:#53695e;font-weight:500}
+.time button[aria-pressed=true],.time button[aria-pressed=true]:hover {color:var(--cream);background:#175d52;box-shadow:0 2px 5px #21483d22}
+.time button[aria-pressed=true] svg {color:var(--sun)}
+.settings>button {display:flex;width:100%;justify-content:start;padding:0 9px;min-height:46px}
+.settings>button svg:last-child {color:#799085;width:15px}
+.settings span {font-size:13px;font-weight:400;color:#48665e}
+@media(prefers-reduced-motion:no-preference) {
+  #menu[open] {animation:unfold .18s ease-out}
+  @keyframes unfold {from {opacity:0;transform:translateY(10px)}}
+}
 #profile[open] {display:grid;grid-template-columns:42% 58%}
 .portrait {background:linear-gradient(#d6ece5,#ffebbf 68%);position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;isolation:isolate;padding:22px 10px 32px}
 .portrait::before {content:"";position:absolute;inset:0;z-index:-1;background:url("./hills.svg") center/cover}
@@ -58,13 +93,9 @@ h2,h3 {font:700 26px/1.3 "Songti SC","STSong",serif;letter-spacing:2px}
 .portrait h3 {margin:21px 0 7px;color:#fffbed;font-size:24px}
 #lookDesc {color:#d8ece4;font-size:13px;text-align:center}
 #edit {padding:30px 32px;align-self:center}
-#vehicleHint {position:fixed;transform:translate(-50%,-100%);background:#113c3af2;border-color:#ffdc9d99;border-radius:12px;padding:6px 10px;color:var(--sun);font-size:13px;font-weight:600}
-#vehicleHint::after {content:"";position:absolute;top:100%;border:6px solid transparent;border-top-color:#ffdc9d}
-#vehicleHint svg {height:17px;width:17px}
-#vehicleHint.ready,nav .ready {background:#ffe1a6;color:#153f37}
-#vehicleHint.ready:hover,nav .ready:hover {color:#ffe1a6;background:#18433c}
-nav .ready kbd,nav .ready svg {color:inherit;border-color:#35544970}
-@media(pointer:coarse){#vehicleHint {padding:9px 12px}}
+#vehicleHint {padding:10px 15px;background:#ffe1a6;color:#153f37;font-weight:600}
+#vehicleHint kbd {color:inherit;border-color:currentColor}
+#vehicleHint:not([hidden]) ~ #guide,#motion:not([hidden]) ~ #guide {display:none}
 #edit h2 {margin-bottom:19px}
 label,h4 {display:block;font-size:14px;font-weight:650;margin-bottom:8px}
 h4 {margin-top:15px}
@@ -90,30 +121,33 @@ dd {line-height:1.8}
 dd kbd {color:var(--green);border-color:#bed2c5;background:#edf2e8;font-size:12px;line-height:20px}
 #helpPanel p {color:#62756f;font-size:13px}
 @media(max-width:900px){
-  header {padding:12px}.actions {gap:5px}
-  nav button {padding:10px 11px;font-size:13px}
-  #hud kbd {display:none}
-  #motion span {display:none}
   #edit {padding:25px 21px}
 }
 @media(pointer:coarse),(max-width:650px) {
   #guide {display:none}
-  nav {bottom:max(16px,env(safe-area-inset-bottom));width:max-content}
-  nav button {flex-direction:column;gap:4px;font-size:11px;padding:5px 2px;min-width:min(13vw,75px)}
   #credit {font-size:8px;bottom:2px}
-  .actions button {padding:10px 8px;gap:4px;font-size:12px}
-  #myName,#room {max-width:15vw}
-  .location {padding:7px 9px;gap:6px}.location strong {font-size:15px;letter-spacing:0}
-  .seal {display:none}.location button {font-size:12px;padding-left:7px}
-  .location button svg {display:none}
-  #toast {top:78px;white-space:nowrap;font-size:12px}
+  #toast {top:78px;font-size:12px}
+}
+@media(max-width:600px) {
+  #menu {inset:auto 0 0;margin:auto;width:100%;max-height:94dvh;border-radius:24px 24px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+  #menu::backdrop {background:#08272a69}
+  #menu header {height:32vw;max-height:140px;padding:5vw}
+  #menu h2 {font-size:clamp(22px,7.4vw,29px)}
+  nav {padding:10px 14px}
+  .travel button {height:74px;padding-top:0}
 }
 @media(pointer:coarse) {
-  #stick,#touchAction {display:grid;place-items:center;position:fixed;bottom:102px;border-radius:50%;touch-action:none}
+  #hud kbd,#menu kbd,#closeMap kbd {display:none}
+  .settings button[data-key="KeyH"] svg:last-child {margin-left:auto}
+  #menu .close {top:12px;right:12px;width:42px;height:42px}
+  #stick,#touchAction,#touchLift {display:grid;place-items:center;position:fixed;bottom:max(38px,env(safe-area-inset-bottom));border-radius:50%;touch-action:none}
   #stick {left:21px;width:104px;height:104px;background:#1438396b;border:1px solid #fff7}
   #stick i {width:43px;height:43px;background:#ffefd6db;border-radius:50%;pointer-events:none}
   #touchAction {right:24px;width:62px;height:62px}
-  #motion {bottom:176px;left:auto;right:18px}
+  #touchLift {right:96px;width:56px;height:56px;color:var(--sun)}
+  #hud #touchLift:active {background:var(--sun);color:#163d3a}
+  #motion {top:max(18px,env(safe-area-inset-top));bottom:auto;left:auto;right:14px}
+  #vehicleHint {top:84px;bottom:auto}
 }
 @media(max-width:720px){
   #profile[open] {display:block}
@@ -134,13 +168,12 @@ dd kbd {color:var(--green);border-color:#bed2c5;background:#edf2e8;font-size:12p
 @media(max-height:520px){
   #guide {display:none}
   #model {max-height:none}
-  #motion {bottom:84px}
-  .actions button,.location {padding:6px 9px}
-  .seal {display:none}
+  #menu header {height:90px;padding:12px 20px;background:linear-gradient(100deg,#fcedcef5 135px,#fcedced9 200px,transparent 275px),#f8e8c7 url("./river.svg") center 59%/cover no-repeat}
+  #menu h2 {font-size:23px}
   #toast {top:72px}
 }
 
-#shopTools {position:fixed;bottom:94px;left:50%;transform:translateX(-50%);display:flex;padding:4px;background:#143d39ed}
+#shopTools {display:flex;padding:4px;background:#143d39ed}
 #shopTools button {padding:7px 12px;border-radius:11px}
 #shopTools svg {color:var(--sun)}
 #directory {width:min(488px,94vw);padding:30px}
@@ -156,8 +189,8 @@ dd kbd {color:var(--green);border-color:#bed2c5;background:#edf2e8;font-size:12p
   #shopTools button {font-size:12px;padding:7px 10px}
   #directory {padding:23px 16px}
   #destinations button {padding:14px 10px;font-size:16px}
-  #hud nav {gap:0;max-width:98vw}
-  #hud nav button {min-width:0;flex:1}
-  #hud nav {width:min(98vw,515px)}
-  #toast:not([hidden]) ~ #shopTools {visibility:hidden}
+  #toast:not([hidden]) ~ :is(#shopTools,#vehicleHint) {visibility:hidden}
+}
+@media(max-height:520px) and (min-width:460px) {
+  #shopTools {top:max(16px,env(safe-area-inset-top));right:max(16px,env(safe-area-inset-right));bottom:auto;left:auto;transform:none}
 }

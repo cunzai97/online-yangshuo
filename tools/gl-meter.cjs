@@ -2,6 +2,7 @@
 module.exports = function installMeter() {
   const proto = WebGL2RenderingContext.prototype;
   const sizes = new WeakMap();
+  const cubeFaces = new WeakMap();
   const stats = { bufferBytes: 0, textureBytes: 0, peakBytes: 0, freedBytes: 0, unsupported: 0 };
   window.glMeter = () => ({ ...stats });
 
@@ -38,7 +39,7 @@ module.exports = function installMeter() {
 
   // r187 的中间渲染目标和后处理还会分配颜色、深度和半浮点贴图。
   function texture(target, levels, format, width, height) {
-    const stride = format === this.RGBA16F ? 8 :
+    const stride = format === this.R8 ? 1 : format === this.RGBA16F ? 8 :
       [this.RGBA8, this.SRGB8_ALPHA8, this.R32F, this.RG16F, this.DEPTH_COMPONENT24,
         this.DEPTH_COMPONENT32F].includes(format) ? 4 : 0;
     if (target !== this.TEXTURE_2D || !stride) {
@@ -56,6 +57,17 @@ module.exports = function installMeter() {
   watch('texStorage2D', texture);
   watch('texImage2D', function (target, level, format, width, height) {
     if (width === 1 && height === 1 && format === this.RGBA) return;
+    // Three 为预滤波环境图逐面分配半浮点立方体，同一面同一层可能重新指定大小。
+    if (target>=this.TEXTURE_CUBE_MAP_POSITIVE_X && target<=this.TEXTURE_CUBE_MAP_NEGATIVE_Z &&
+        format===this.RGBA16F && typeof width==='number') {
+      const tex=this.getParameter(this.TEXTURE_BINDING_CUBE_MAP);
+      if (!tex) return stats.unsupported++;
+      if (!cubeFaces.has(tex)) cubeFaces.set(tex,new Map());
+      const faces=cubeFaces.get(tex);
+      faces.set(target+':'+level,width*height*8);
+      resize('textureBytes',tex,[...faces.values()].reduce((a,b)=>a+b,0));
+      return;
+    }
     if (level !== 0 || typeof width !== 'number') return stats.unsupported++;
     texture.call(this, target, 1, format, width, height);
   });

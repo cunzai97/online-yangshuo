@@ -1,8 +1,11 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { canvasTexture, makeCanvas, mergeGeos, rng } from './util.ts';
+import { timberFinish, timberGeometry } from './finishes.ts';
 
 const walnut = 0x713c28, ebony = 0x412723, honey = 0xc6854d, gold = 0xe8bb69;
 const porcelain = 0xfff1cc, ink = 0x263133, jade = 0x418c78, red = 0xc34a2e;
+const cushion = new RoundedBoxGeometry(1,1,1,1,.12);
 const signs = {
   0: ['桂花米粉','招牌卤菜粉   12','鲜汤牛肉粉   16','酸笋叉烧粉   15'],
   1: ['漓水茶坊','桂花乌龙','金桂红茶','山泉毛尖'],
@@ -49,6 +52,44 @@ function panel(variant:number) {
   return canvasTexture(cv,{repeat:false,aniso:2});
 }
 
+// 近景米粉店的所有热气合成一次绘制，随家具释放。保持竖直，横向朝向镜头。
+function steam(sources:THREE.Matrix4[]) {
+  const clock={value:0};
+  const mat=new THREE.ShaderMaterial({
+    transparent:true,depthWrite:false,uniforms:{clock},
+    vertexShader:`
+      varying vec2 st;
+      varying float phase;
+      void main() {
+        st=uv;
+        phase=float(gl_InstanceID)*2.37;
+        vec4 p=modelViewMatrix*instanceMatrix*vec4(0.,position.y,0.,1.);
+        p.x+=position.x*instanceMatrix[0].x;
+        gl_Position=projectionMatrix*p;
+      }`,
+    fragmentShader:`
+      uniform float clock;
+      varying vec2 st;
+      varying float phase;
+      void main() {
+        float h=st.y, t=clock*2.15+phase;
+        float x=st.x-.5-(.02+.105*h)*sin(h*8.-t);
+        float billow=sin(h*15.-1.6*t);
+        float w=.055+.115*h+.019*billow;
+        float a=exp(-pow(abs(x+.062*billow)/w,2.));
+        float b=exp(-pow(abs(x-.11+.055*sin(h*13.-t))/(.62*w),2.));
+        float fade=smoothstep(0.,.09,h)*(1.-smoothstep(.21,1.,h));
+        gl_FragColor=vec4(1.,.96,.85,fade*(a*.37+b*.22)*(.85+.15*billow));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  const mesh=new THREE.InstancedMesh(new THREE.PlaneGeometry(1,1),mat,sources.length);
+  sources.forEach((m,i)=>mesh.setMatrixAt(i,m));
+  mesh.onBeforeRender=()=>{clock.value=performance.now()*.001};
+  return mesh;
+}
+
 export function furnish(variant:number, detail:boolean) {
   const group = new THREE.Group();
   const blocks:{x:number,z:number,w:number,d:number,level:number}[] = [];
@@ -62,6 +103,9 @@ export function furnish(variant:number, detail:boolean) {
   const round = new THREE.CylinderGeometry(.5,.5,1,12), bowl = new THREE.CylinderGeometry(.5,.31,1,14);
   const shade = new THREE.CylinderGeometry(.30,.5,1,12);
   const shadows:THREE.Matrix4[] = [];
+  const hot:THREE.Matrix4[] = [];
+  const plume=(x:number,y:number,z:number,w:number,h:number)=>
+    hot.push(new THREE.Matrix4().makeScale(w,h,1).setPosition(x,y+h/2,z));
   const levelY = 3.45;
   function put(color:number,x:number,y:number,z:number,w:number,h:number,d:number,
                geo:THREE.BufferGeometry=cube,rz=0,ry=0) {
@@ -102,12 +146,13 @@ export function furnish(variant:number, detail:boolean) {
     solid(x,z,.57,wide?1.38:.55);
     const w = wide?1.38:.53;
     if (wide) {
+      const padding = detail ? cushion : cube;
       put(walnut,x,.19,z,.54,.34,w-.06);
-      put(fabric,x,.35,z,.62,.20,w);
-      put(fabric,x-dir*.29,.68,z,.13,.65,w);
+      put(fabric,x,.35,z,.62,.20,w,padding);
+      put(fabric,x-dir*.29,.68,z,.13,.65,w,padding);
       for (const s of [-1,1]) {
-        put(fabric,x,.46,z+s*(w/2-.06),.64,.40,.12);
-        if (detail) put(s>0?gold:0xd97340,x-dir*.13,.64,z+s*.29,.19,.4,.44,cube,dir*.21);
+        put(fabric,x,.46,z+s*(w/2-.06),.64,.40,.12,padding);
+        if (detail) put(s>0?gold:0xd97340,x-dir*.13,.64,z+s*.41,.19,.4,.37,cushion,dir*.21);
       }
       return;
     }
@@ -128,7 +173,10 @@ export function furnish(variant:number, detail:boolean) {
     put(porcelain,x,y+.016,z,.2,.032,.2,round);
     put(tea?jade:porcelain,x,y+.086,z,.133,.12,.133,bowl);
     put(tea?0xbf6d29:0x51291f,x,y+.146,z,.116,.003,.116,round);
-    if (coffee) put(0xe8ae64,x,y+.149,z,.066,.002,.088,round);
+    if (coffee) {
+      put(0xe8ae64,x,y+.149,z,.066,.002,.088,round);
+      put(porcelain,x+.069,y+.093,z,.054,.065,.028,ball);
+    }
   }
   function dining(x:number,z:number) {
     const y = coffee || inn ? .58 : .76;
@@ -146,6 +194,7 @@ export function furnish(variant:number, detail:boolean) {
       for (const s of [-1,1]) {
         put(porcelain,x+s*.36,y+.076,z,.32,.15,.32,bowl);
         put(0xd78229,x+s*.36,y+.153,z,.279,.009,.279,round);
+        plume(x+s*.36,y+.17,z,.49,.68);
         for (let i=0;i<8;i++) put(i%2 ? 0x589433 : 0xffeeb6,x+s*.36+.084*Math.cos(i),y+.167,z+.071*Math.sin(i),.05,.02,.04,ball);
         for (let i=0;i<2;i++) put(ebony,x+s*.36,y+.17,z+.035*i,.018,.42,.018,round,1.38);
       }
@@ -193,12 +242,34 @@ export function furnish(variant:number, detail:boolean) {
           u+=width;
         }
       } else {
+        // 连排陈列按品类分组，间或留空，边柜与主柜的摆设错开。
+        const row=(i+(side ? 1 : x>0 ? 2 : 0))%4;
         for (let u=-w/2+.25;u<=w/2-.21;u+=.36) {
-          const h = .245+random()*.105;
-          piece(tea ? colors[i] : (fish?0x356247:0x9a482c),u,y+h/2,.02,.216,h,.216,round);
-          piece(gold,u,y+h,.02,.223,.049,.223,round);
-          piece(porcelain,u,y+.15,.125,.105,.10,.012);
-          piece(red,u,y+.15,.134,.05,.054,.008);
+          if (random()<.13) continue;
+          const h=.231+random()*.114;
+          const glaze=colors[Math.floor(random()*colors.length)];
+          if (row===0 || (variant===0 && row===2)) {
+            for (let k=0;k<2+Math.floor(h*13)%3;k++) {
+              piece(k%2 ? (tea ? jade : glaze) : porcelain,u,y+.066+k*.058,0,.254,.13,.254,bowl);
+            }
+          } else if (coffee && row!==3) {
+            piece(row===1?0xddac68:glaze,u,y+h/2,.01,.241,h,.183);
+            piece(ebony,u,y+h+.014,.01,.255,.035,.118);
+            piece(porcelain,u,y+.14,.108,.144,.109,.01);
+            piece(ink,u,y+.14,.117,.068,.041,.008,ball);
+          } else if (fish || row===3) {
+            const color=fish?0x2b6652:glaze;
+            piece(color,u,y+.126,.02,.176,.252,.176,round);
+            piece(color,u,y+.244,.02,.18,.091,.18,ball);
+            piece(color,u,y+.315,.02,.071,.135,.071,round);
+            piece(gold,u,y+.387,.02,.082,.042,.082,round);
+            piece(porcelain,u,y+.121,.11,.099,.112,.013);
+          } else {
+            piece(tea ? colors[row] : 0x9a482c,u,y+h/2,.02,.216,h,.216,round);
+            piece(gold,u,y+h,.02,.223,.049,.223,round);
+            piece(porcelain,u,y+.15,.125,.105,.10,.012);
+            piece(red,u,y+.15,.134,.05,.054,.008);
+          }
         }
       }
     }
@@ -318,11 +389,28 @@ export function furnish(variant:number, detail:boolean) {
         put(0x552d24,-.96+s*.22,1.92,z,.30,.28,.30,bowl);
         put(ink,-.96+s*.22,2.06,z,.326,.036,.326,round);
       }
+      // 展示架、果酱糕点和手冲杯。
+      const cx=.83;
+      put(ebony,cx,1.079,z,.43,.068,.43,round);
+      put(gold,cx,1.243,z,.052,.338,.052,round);
+      for (let tier=0;tier<2;tier++) {
+        const y=1.152+tier*.217, size=.762-tier*.196;
+        put(porcelain,cx,y,z,size,.036,size,round);
+        for (let j=0;j<5;j++) {
+          const u=cx+.32*size*Math.cos(j*1.257), v=z+.32*size*Math.sin(j*1.257);
+          put(tier?honey:0x783327,u,y+.063,v,.156,.088,.156,round);
+          put(porcelain,u,y+.118,v,.146,.04,.146,round);
+          put(red,u,y+.16,v,.07,.065,.07,ball);
+        }
+      }
+      cup(.144,z+.175,1.048);
+      cup(.163,z-.116,1.048);
     } else if (variant===0) {
       put(ink,-1.25,1.08,z,1.67,.07,.73);
       put(0xa6ac9f,-1.58,1.33,z,.52,.45,.52,round);
       put(ebony,-1.58,1.585,z,.58,.06,.58,round);
       put(ink,-1.58,1.66,z,.09,.1,.09,round);
+      for (const s of [-1,1]) plume(-1.58+s*.18,1.60,z+.065,.66,1.18);
       for (let i=0;i<5;i++) put(porcelain,-.86,1.165+.042*i,z,.31,.14,.31,bowl);
       for (let i=0;i<3;i++) {
         put(porcelain,.23+i*.38,1.11,z,.29,.143,.29,bowl);
@@ -358,8 +446,8 @@ export function furnish(variant:number, detail:boolean) {
     rug(2.58,-5.1,2.71,3.78,y);
     put(walnut,2.58,y+.28,-5.29,2.08,.50,2.53);
     put(honey,2.58,y+.68,-6.55,2.14,1.36,.13);
-    put(porcelain,2.58,y+.56,-5.26,2.01,.28,2.39);
-    put(0xe8b982,2.58,y+.72,-4.93,2.03,.077,1.57);
+    put(porcelain,2.58,y+.56,-5.26,2.01,.28,2.39,cushion);
+    put(0xe8b982,2.58,y+.72,-4.93,2.03,.077,1.57,cushion);
     put(fabric,2.58,y+.78,-4.53,2.05,.05,.43);
     for (const s of [-1,1]) put(0xfff5d4,2.58+s*.465,y+.79,-6,.83,.21,.46,ball);
     solid(3.94,-6.2,.54,.61,1);
@@ -394,6 +482,19 @@ export function furnish(variant:number, detail:boolean) {
     else plant(3.79,-5.87);
     plant(-3.82,-.65);
     if (variant===0) {
+      // 临街展示蒸笼收在窗台内，避开桌椅和进门通道。
+      if (detail) {
+        put(walnut,-2.83,.698,-.126,1.13,.054,.25);
+        for (const side of [-1,1]) {
+          const x=-2.83+side*.253;
+          const count=side===1 ? 2 : 3;
+          for (let k=0;k<count;k++) {
+            put(honey,x,.788+k*.129,-.126,.38,.126,.235,round);
+            put(gold,x,.833+k*.129,-.126,.389,.021,.241,round);
+          }
+          plume(x,.725+count*.129,-.125,.56,.92);
+        }
+      }
       solid(2.54,-5.48,1.71,.66);
       put(wood,2.54,.43,-5.48,1.71,.86,.66);
       put(honey,2.54,.92,-5.48,1.83,.12,.73);
@@ -401,10 +502,11 @@ export function furnish(variant:number, detail:boolean) {
     }
   }
 
-  const furniture = new THREE.Mesh(mergeGeos(parts),new THREE.MeshStandardMaterial({
-    vertexColors:true,roughness:.83,emissive:0x20170f,
+  const furniture = new THREE.Mesh(timberGeometry(parts),new THREE.MeshStandardMaterial({
+    vertexColors:true,...timberFinish(),emissive:0x20170f,
   }));
   group.add(furniture);
+  if (hot.length) group.add(steam(hot));
   if (shadows.length) {
     const [cv,c] = makeCanvas(64,64);
     const fade = c.createRadialGradient(32,32,3,32,32,32);

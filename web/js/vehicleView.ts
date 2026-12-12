@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { front, rear, placeOnWheels } from './ride.ts';
+import { front, rear, placeOnWheels, scooterRadius } from './ride.ts';
 import type { Vehicle } from './vehicles.ts';
 
 type Point = [number, number, number];
 function build(kind:Vehicle['kind']) {
   const bike = kind === 'bike';
-  const r = bike ? .325 : .245;
+  const r = bike ? .325 : scooterRadius;
   const paint = bike ? 0xffa827 : 0x35c8bd, cream = 0xffe8b6, leather = 0x763f2c;
   const black = 0x232435, steel = 0xb6c6cd, red = 0xff4025;
   // 车身、轮组和曲柄各自合并，颜色烘进顶点，不为每个零件增加绘制调用。
@@ -138,6 +138,7 @@ function makeBatches(scene:THREE.Scene, vehicles:Vehicle[]) {
   const paint = new THREE.MeshStandardMaterial({vertexColors:true, roughness:.54, metalness:.1});
   function batch(geo:THREE.BufferGeometry, capacity:number, material:THREE.Material = paint) {
     const mesh = new THREE.InstancedMesh(geo,material,capacity);
+    mesh.castShadow=mesh.receiveShadow=!material.transparent;
     mesh.frustumCulled = false;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(mesh);
@@ -164,7 +165,7 @@ function makeBatches(scene:THREE.Scene, vehicles:Vehicle[]) {
 
 export function makeVehicleView(scene:THREE.Scene, surfaceAt:(x:number,z:number)=>number) {
   const frame = new THREE.Object3D();
-  const transform = new THREE.Matrix4();
+  const transform = new THREE.Matrix4(), steering = new THREE.Matrix4();
   const bounds = new THREE.Sphere(new THREE.Vector3(),1.35);
   let batches:ReturnType<typeof makeBatches>;
   function update(vehicles:Vehicle[], camera:THREE.Camera, hideId:number|null, frustum:THREE.Frustum) {
@@ -173,7 +174,7 @@ export function makeVehicleView(scene:THREE.Scene, surfaceAt:(x:number,z:number)
     for (const v of vehicles) {
       const dx = camera.position.x-v.x, dz = camera.position.z-v.z;
       if (v.id === hideId || dx*dx + dz*dz > 110*110) continue;
-      placeOnWheels(frame,surfaceAt,v.x,v.z,v.yaw);
+      placeOnWheels(frame,surfaceAt,v.x,v.z,v.yaw,v.wheelie,v.lean,v.pitch);
       bounds.center.copy(frame.position).y += .64;
       const dist2 = camera.position.distanceToSquared(bounds.center);
       if (dist2 > 110*110 || !frustum.intersectsSphere(bounds)) continue;
@@ -185,15 +186,18 @@ export function makeVehicleView(scene:THREE.Scene, surfaceAt:(x:number,z:number)
       }
       body.setMatrixAt(body.count++,frame.matrix);
       if (!v.rider) batches.shadow.setMatrixAt(batches.shadow.count++, frame.matrix);
-      // 每米曲柄旋转 1.48 弧度，与骑手脚部共享同一相位。
-      transform.makeRotationX(v.pedal/(1.48*r)).setPosition(0,r,front).premultiply(frame.matrix);
-      wheel.setMatrixAt(wheel.count++,transform);
-      transform.makeRotationX(v.pedal/(1.48*r)).setPosition(0,r,rear).premultiply(frame.matrix);
-      wheel.setMatrixAt(wheel.count++,transform);
       if (crank) {
         transform.makeRotationX(v.pedal).setPosition(0,.33,-.19).premultiply(frame.matrix);
         crank.setMatrixAt(crank.count++,transform);
       }
+      // 悬挂只作用于车架和骑手，轮胎需要保持贴地。
+      if (v.pitch) { frame.rotation.x-=v.pitch; frame.updateMatrix(); }
+      transform.makeRotationX(v.pedal/(1.48*r));
+      if (v.steer) transform.premultiply(steering.makeRotationY(v.steer));
+      transform.setPosition(0,r,front).premultiply(frame.matrix);
+      wheel.setMatrixAt(wheel.count++,transform);
+      transform.makeRotationX(v.pedal/(1.48*r)).setPosition(0,r,rear).premultiply(frame.matrix);
+      wheel.setMatrixAt(wheel.count++,transform);
     }
     for (const mesh of batches.meshes) {
       mesh.visible = mesh.count > 0;

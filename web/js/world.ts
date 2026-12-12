@@ -15,7 +15,7 @@ export interface Terrain {
   cols: number; rows: number; h: Float32Array; h0: Float32Array;
   size_m: {x: number; z: number};
 }
-export interface Landmark { id: string; at: Point; rot?: number }
+export interface Landmark { id: string; at: Point; rot?: number; river?: string }
 export interface Base { osm: World; terrain: Terrain; content: Landmark[] }
 export type Tile = [x: number, z: number, file: string];
 export interface Manifest {version: number; size: number; base: string; tiles: Tile[]}

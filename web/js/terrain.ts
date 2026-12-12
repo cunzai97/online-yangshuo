@@ -63,19 +63,9 @@ export function buildTerrain(t: import("./world.ts").Terrain, ground: import("./
       const wx = ci * dx, wz = -t.size_m.z + r * dz;
       pos[i * 3] = wx; pos[i * 3 + 1] = h[i]; pos[i * 3 + 2] = wz;
       uv[i * 2] = wx / 6; uv[i * 2 + 1] = wz / 6;
-      const hR = h[r * cols + Math.min(ci + 1, cols - 1)], hD = h[Math.min(r + 1, rows - 1) * cols + ci];
-      const slope = Math.max(Math.abs(hR - h[i]), Math.abs(hD - h[i])) / Math.min(dx, dz);
-      const n1 = vnoise(wx / 90, wz / 90), n2 = vnoise(wx / 23 + 40, wz / 23 + 17);
-      const v = (n2 - 0.5) * 0.06;
-      if (slope > 0.85) c.setHSL(0.09, 0.10, 0.40 + v);                 // 裸岩
-      else if (slope > 0.45) c.setHSL(0.24, 0.32, 0.27 + v);            // 灌木坡
-      else if (h[i] < 135) {
-        // 平坝: 农田拼块
-        const f = vnoise(wx / 160 + 7, wz / 160 + 3);
-        if (f > 0.62) c.setHSL(0.13, 0.42, 0.40 + v);                    // 稻田/旱地
-        else if (f > 0.34) c.setHSL(0.21, 0.40, 0.33 + v);
-        else c.setHSL(0.26, 0.36, 0.30 + v);
-      } else c.setHSL(0.25 + (n1 - 0.5) * 0.05, 0.36, 0.28 + v);        // 林地
+      const patch = vnoise(wx / 115, wz / 115);
+      const high = THREE.MathUtils.smoothstep(h[i], 118, 196);
+      c.setHSL(.21 + .085*patch + .164*high, .37, .41 - .137*high + .12*(patch-.5),THREE.SRGBColorSpace);
       col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
     }
   }
@@ -92,5 +82,32 @@ export function buildTerrain(t: import("./world.ts").Terrain, ground: import("./
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   g.setIndex(idx);
   g.computeVertexNormals();
-  return new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, map: groundDetailTexture() }));
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .96, map: groundDetailTexture() });
+  // 真地形一格约 30 米。保留顶点与三角面，用同一张平铺纹理补出林带、石灰岩溶沟和田埂。
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = 'varying vec4 vLand;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      vLand = vec4(position, 1.0-normal.y);
+    `);
+    shader.fragmentShader = 'varying vec4 vLand;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      vec2 p = vLand.xz;
+      float clump = (texture2D(map, p/245.0).r-.86)*6.;
+      vec2 furrow = p*.0065 + vec2(.23,-.17)*clump*.055 + vLand.y*vec2(.001,.0007);
+      float rib = (texture2D(map, furrow).r-.86)*6.;
+      float limestone = smoothstep(.22,.4,vLand.w+clump*.09+rib*.083);
+      vec3 cliff = mix(vec3(.055,.099,.091),vec3(.311,.323,.255),smoothstep(-.3,.52,rib+.22*clump));
+      diffuseColor.rgb *= clamp(1.+clump*.52+rib*.25,.51,1.45);
+      diffuseColor.rgb = mix(diffuseColor.rgb,cliff,limestone);
+      float fields = (1.-smoothstep(119.,138.,vLand.y))*(1.-smoothstep(.003,.034,vLand.w));
+      vec2 plot = mat2(.84,.54,-.54,.84)*p/vec2(36.,61.);
+      plot += sin(plot.yx*.61)*.22;
+      float crop = textureLod(map,(floor(plot)+.5)/32.,1.).r;
+      vec2 edge = abs(fract(plot)-.5);
+      float border = smoothstep(.45,.5,max(edge.x,edge.y));
+      vec3 rice = mix(vec3(.079,.185,.078),vec3(.342,.322,.108),smoothstep(.798,.93,crop));
+      diffuseColor.rgb = mix(diffuseColor.rgb,rice*(1.+clump*.24-border*.45),fields*.64);
+    `);
+  };
+  return new THREE.Mesh(g, material);
 }

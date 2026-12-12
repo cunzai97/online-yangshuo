@@ -1,26 +1,36 @@
 import * as THREE from 'three';
 import type { VehicleSite, Blocked } from './world.ts';
+import { front, rear } from './ride.ts';
 
-export type Vehicle = VehicleSite & {rider:string|null; pedal:number};
+const upright = {lifting:false, wheelie:0, speed:0, lean:0, pitch:0, steer:0};
+export type Vehicle = VehicleSite & {rider:string|null; pedal:number} & typeof upright;
 export type VehicleChange = Pick<Vehicle,'id'|'x'|'z'|'yaw'|'rider'>;
 export type Fleet = ReturnType<typeof makeVehicles>;
 const reach = 2.4;
 const labels = {bike:'自行车',scooter:'小电驴'};
 
+// 两轮之间的线段同时用于车辆碰撞、下车选点和行人避让。
+export function distanceSq(v:Vehicle,x:number,z:number) {
+  const dx = x-v.x, dz = z-v.z, sin = Math.sin(v.yaw), cos = Math.cos(v.yaw);
+  const along = THREE.MathUtils.clamp(dx*sin+dz*cos,front,rear);
+  return (dx-along*sin)**2+(dz-along*cos)**2;
+}
+
 // ID 对应离线清单下标。单人街景和房间各自保留停车位置，换房不携带车辆。
 export function makeVehicles(sites:VehicleSite[], blocked:Blocked) {
-  const create = ():Vehicle[] => sites.map(site=>({...site,rider:null,pedal:0}));
+  const create = ():Vehicle[] => sites.map(site=>({...site,rider:null,pedal:0,...upright}));
   const solo = create();
   let all = solo, self = 'local';
   let mounted:Vehicle|null = null;
   let nearest:Vehicle|null = null, closest:Vehicle|null = null;
   let x = 0, z = 0;
-  const parked:Vehicle[] = [];
+  const nearby:Vehicle[] = [];
 
   function apply(change:VehicleChange) {
     const v = all[change.id];
     if (!v) return;
     Object.assign(v,change);
+    if (!v.rider) Object.assign(v,upright);
     if (v.rider === self) mounted = v;
     else if (v === mounted) mounted = null;
   }
@@ -35,8 +45,27 @@ export function makeVehicles(sites:VehicleSite[], blocked:Blocked) {
     self = 'local';
     all = solo;
   }
-  function drive(v:Vehicle, nx:number, nz:number, yaw:number) {
-    v.pedal += ((nx-v.x)*Math.sin(yaw)+(nz-v.z)*Math.cos(yaw))*1.48;
+  function drive(v:Vehicle, nx:number, nz:number, yaw:number, dt:number, lifting:boolean) {
+    // 同游只传起落意图，两端按帧时间平滑抬起和落回。
+    v.lifting = v.kind === 'scooter' && lifting;
+    v.wheelie = THREE.MathUtils.clamp(v.wheelie + dt*(v.lifting ? 1.9 : -3.2),0,1);
+    // 只按实际走过的弧线压弯，碰撞停住或在原地打方向时自动立正。
+    const travel = -(nx-v.x)*Math.sin(yaw)-(nz-v.z)*Math.cos(yaw);
+    v.pedal -= travel*1.48;
+    if (dt>0) {
+      const speed = THREE.MathUtils.clamp(travel/dt,-1.8,10);
+      const delta = yaw-v.yaw;
+      const rate = Math.atan2(Math.sin(delta),Math.cos(delta))/dt;
+      const lean = THREE.MathUtils.clamp(Math.atan(speed*rate/9.81),-.38,.38);
+      const steer = Math.abs(speed)<.15 ? 0 : Math.atan((rear-front)*rate/speed);
+      const contact = 1-v.wheelie;
+      v.lean = THREE.MathUtils.damp(v.lean,lean*contact,8,dt);
+      v.steer = THREE.MathUtils.damp(v.steer,THREE.MathUtils.clamp(steer,-.54,.54)*contact,17,dt);
+      // 加减速引起前后悬挂压缩量差，限制在约 5 cm 内。远端低频同步不推算瞬时加速度。
+      const load = v.rider===self ? THREE.MathUtils.clamp((speed-v.speed)*.0045/dt,-.045,.035) : 0;
+      v.pitch = THREE.MathUtils.damp(v.pitch,load*contact,12,dt);
+      v.speed = speed;
+    }
     v.x = nx;
     v.z = nz;
     v.yaw = yaw;
@@ -52,26 +81,20 @@ export function makeVehicles(sites:VehicleSite[], blocked:Blocked) {
   function scan(px:number,pz:number) {
     x = px; z = pz;
     nearest = closest = null;
-    parked.length = 0;
+    nearby.length = 0;
     let min = Infinity, near = reach*reach;
     for (const v of all) {
-      if (v.rider) continue;
+      if (v === mounted) continue;
       const d2 = (v.x-x)**2 + (v.z-z)**2;
-      if (d2 < 16) parked.push(v);
-      if (mounted) continue;
+      if (d2 < 16) nearby.push(v);
+      if (mounted || v.rider) continue;
       if (d2 < min) { min = d2; closest = v; }
       if (d2 <= near && clearPath(v.x,v.z,.12)) { near = d2; nearest = v; }
     }
   }
-  // 只把近处停放的车当作障碍，沿两轮之间的线段检查行人或车辆探头。
-  function distanceSq(v:Vehicle,x:number,z:number) {
-    const dx = x-v.x, dz = z-v.z, sin = Math.sin(v.yaw), cos = Math.cos(v.yaw);
-    const along = THREE.MathUtils.clamp(dx*sin+dz*cos,-.685,.435);
-    return (dx-along*sin)**2+(dz-along*cos)**2;
-  }
   function obstructed(x:number,z:number,tx:number,tz:number) {
-    for (const v of parked) {
-      if (v.rider) continue;
+    for (const v of nearby) {
+      if (v === mounted) continue;
       const d = distanceSq(v,tx,tz);
       // 在旧停车位落地时仍能走出来。
       if (d < .64**2 && d < distanceSq(v,x,z)) return true;
@@ -87,7 +110,7 @@ export function makeVehicles(sites:VehicleSite[], blocked:Blocked) {
       const tx = v.x+Math.cos(v.yaw+angle)*d, tz = v.z-Math.sin(v.yaw+angle)*d;
       if (!clearPath(tx,tz,.38)) continue;
       const spot = {x:tx,z:tz};
-      if (!parked.some(other=>other!==v && distanceSq(other,tx,tz)<1.2**2)) return spot;
+      if (!nearby.some(other=>other!==v && distanceSq(other,tx,tz)<1.2**2)) return spot;
       if (!obstructed(x,z,tx,tz)) fallback ??= spot;
     }
     return fallback;
@@ -104,12 +127,11 @@ export function makeVehicles(sites:VehicleSite[], blocked:Blocked) {
   };
 }
 
-export function vehicleHints(fleet:Fleet, surfaceAt:(x:number,z:number)=>number) {
+export function vehicleHints(fleet:Fleet) {
   const hint = document.getElementById('vehicleHint');
   const button = document.querySelector<HTMLButtonElement>('nav [data-key="KeyB"]');
   const label = document.getElementById('travel');
   const icon = document.getElementById('travelIcon');
-  const position = new THREE.Vector3();
   function directions(x:number,z:number,yaw:number) {
     const v = fleet.closest;
     if (!v) return '附近没有空车';
@@ -118,31 +140,22 @@ export function vehicleHints(fleet:Fleet, surfaceAt:(x:number,z:number)=>number)
     const dir = ['前方','右前方','右侧','右后方','身后','左后方','左侧','左前方'][(bearing%8+8)%8];
     return dir+'约 '+Math.max(1,Math.round(Math.hypot(dx,dz)))+' 米有'+labels[v.kind]+'，走近后上车';
   }
-  function update(camera:THREE.Camera,walking:boolean,waiting:boolean) {
-    const car = fleet.mounted, near = fleet.nearest, v = near || fleet.closest;
+  function update(walking:boolean,waiting:boolean) {
+    const car = fleet.mounted, near = fleet.nearest;
     const text = waiting ? '取车中' : car ? '下车' : near ? '上车' : '找车';
     if (label.textContent !== text) label.textContent = text;
     button.classList.toggle('ready',!!near && walking);
     button.disabled = !walking || waiting;
     const href = '#'+(car?.kind ?? near?.kind ?? 'bike');
     if (icon.getAttribute('href') !== href) icon.setAttribute('href',href);
-    if (car || !walking || !v || waiting) { hint.hidden = true; return; }
-    position.set(v.x,surfaceAt(v.x,v.z)+1.48,v.z);
-    const distance = camera.position.distanceTo(position);
-    if (distance > 13) { hint.hidden = true; return; }
-    position.project(camera);
-    const sx = (position.x+1)*innerWidth/2, sy = (1-position.y)*innerHeight/2;
-    hint.hidden = Math.abs(position.z)>1 || sx<0 || sx>innerWidth || sy<78 || sy>innerHeight-80;
+    hint.hidden = !!car || !walking || !near || waiting;
     if (hint.hidden) return;
-    const title = near ? '上车 · '+labels[v.kind] : labels[v.kind]+' · 走近骑行';
+    const title = '骑上'+labels[near.kind];
     const span = hint.querySelector('span');
     if (span.textContent !== title) {
       span.textContent = title;
-      hint.querySelector('use').setAttribute('href','#'+v.kind);
+      hint.querySelector('use').setAttribute('href','#'+near.kind);
     }
-    hint.classList.toggle('ready',!!near);
-    hint.style.left = Math.max(84,Math.min(innerWidth-84,sx))+'px';
-    hint.style.top = sy+'px';
   }
   return {update,directions};
 }

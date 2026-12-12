@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { makeCollision, findSpawn } from './js/world.ts';
 import { openWorld, streamTiles } from './js/tiles.ts';
 import { makeGraphics } from './js/graphics.ts';
+import { makeAtmosphere } from './js/atmosphere.ts';
+import { makeWater } from './js/water.ts';
 import { makePhysics } from './js/physics.ts';
 import { makeOnline } from './js/online.ts';
 import { makePlayer } from './js/player.ts';
@@ -10,7 +12,8 @@ import { makeVehicles, vehicleHints, type Vehicle } from './js/vehicles.ts';
 import { makeVehicleView } from './js/vehicleView.ts';
 import { makeProfilePanel, readProfile } from './js/profile.ts';
 import { bindControls } from './js/controls.ts';
-import { hash, lerp } from './js/util.ts';
+import { lerp } from './js/util.ts';
+import { buildGrove } from './js/vegetation.ts';
 import { makeGround, buildTerrain } from './js/terrain.ts';
 import { buildCity } from './js/city.ts';
 import { shopSites } from './js/shopSites.ts';
@@ -27,30 +30,6 @@ const wrapA = (a) => { a = (a + Math.PI) % (2 * Math.PI); return (a < 0 ? a + 2 
 
 declare global {
   interface Window { __ready?: boolean; __stats: Record<string, unknown> }
-}
-
-function makeSky() {
-  // 半径必须明显小于相机 far: 球面压在远裁剪面上时, 三角形内部能画出来、顶点附近被裁成黑色
-  const geo = new THREE.SphereGeometry(11000, 32, 20);
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false,
-    uniforms: {
-      topColor: { value: new THREE.Color().setHex(0x4a6a9c, THREE.LinearSRGBColorSpace) },
-      midColor: { value: new THREE.Color().setHex(0xb98a6a, THREE.LinearSRGBColorSpace) },
-      botColor: { value: new THREE.Color().setHex(0xe8b06a, THREE.LinearSRGBColorSpace) },
-    },
-    vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-    fragmentShader: `varying vec3 vP; uniform vec3 topColor; uniform vec3 midColor; uniform vec3 botColor;
-      void main(){
-        float h = normalize(vP).y;
-        vec3 c = h > 0.06 ? mix(midColor, topColor, smoothstep(0.06, 0.5, h))
-                          : mix(midColor, botColor, smoothstep(0.06, -0.12, h));
-        gl_FragColor = vec4(c, 1.0);
-      }`,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.frustumCulled = false;
-  return { mesh, mat };
 }
 
 function makeLabel(text, big = false) {
@@ -80,7 +59,8 @@ async function main() {
   const profilePanel = document.querySelector<HTMLDialogElement>('#profile')!;
   const helpPanel = document.querySelector<HTMLDialogElement>('#helpPanel')!;
   const directory = document.querySelector<HTMLDialogElement>('#directory');
-  const inPanel = () => profilePanel.open || helpPanel.open || directory.open;
+  const menu = document.querySelector<HTMLDialogElement>('#menu');
+  const inPanel = () => menu.open || profilePanel.open || helpPanel.open || directory.open;
   const { terrain: t, osm, content, worker, manifest } = await openWorld();
   lock.textContent = '正在搭建西街…';
   const ground = makeGround(t);
@@ -96,11 +76,16 @@ async function main() {
   document.body.appendChild(renderer.domElement);
   const visibility = makeVisibility(scene);
   const terrain = buildTerrain(t, ground);
+  // 让街道和建筑先写深度，减少街景下被完全挡住的山地着色。
+  terrain.renderOrder=90;
+  terrain.receiveShadow=true;
+  terrain.layers.enable(1);
   visibility.surface(terrain, 512);
   scene.add(terrain);
 
   // 水面: OSM 多边形 + 河带。河带是 pipeline 由 river 中心线外扩两岸生成的,
   // 每站带自己的水面高程 —— 一条河只用一个 y 会把水面切穿山体或吊在半空
+  const waterGeometry = new THREE.BufferGeometry();
   {
     const pos = [], idx = [];
     let n = 0;
@@ -124,16 +109,8 @@ async function main() {
       }
       n += L.length * 2;
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    // DoubleSide: 河带三角形绕序和湖沼多边形相反时不会整条消失;
-    // depthWrite=false: 河带和水面多边形交叠处不互相切出斑马纹
-    scene.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({
-      color: 0x2f6d8a, roughness: 0.38, metalness: 0.05, transparent: true, opacity: 0.92,
-      side: THREE.DoubleSide, depthWrite: false,
-    })));
+    waterGeometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    waterGeometry.setIndex(idx);
   }
 
   const { blocked: insideBuilding } = makeCollision(osm.buildings);
@@ -205,7 +182,7 @@ async function main() {
 
   const roads = buildRoads(osm, ground, insideBuilding);
   const tiles = streamTiles(scene, worker, manifest, roads.detailMaterials, params);
-  for (const m of roads.meshes) scene.add(m);
+  for (const m of roads.meshes) { m.receiveShadow=true; scene.add(m); }
   scene.add(roads.trunkMesh, roads.crownMesh, roads.poleMesh, roads.armMesh, roads.headMesh, roads.glowMesh);
 
   const street = buildStreet(osm, ground, roads, insideBuilding);
@@ -213,9 +190,17 @@ async function main() {
   const west = buildXijie(city.fronts, roads, street.poleSpots, insideBuilding);
   for (const mesh of west.meshes) {
     scene.add(mesh);
-    visibility.track(mesh, 16, null, 62);
+    visibility.track(mesh, 12, null, 49);
   }
   const R_BODY = 0.38;
+  for (const mesh of [...city.facMeshes,...city.shpMeshes,city.roofMesh,city.tileMesh,city.plainMesh]) {
+    mesh.layers.enable(1);
+    mesh.castShadow=mesh.receiveShadow=true;
+  }
+  for (const mesh of [...west.meshes,city.awnMesh,city.balcMesh,city.eaveMesh,roads.poleMesh,
+    roads.trunkMesh,roads.crownMesh,street.poleMesh,street.lanMesh]) {
+    if (!Array.isArray(mesh.material) && !mesh.material.transparent) mesh.castShadow=mesh.receiveShadow=true;
+  }
   lock.textContent = '正在准备漫游…';
   const walls = osm.buildings.flatMap(b=>sites.find(s=>s.building===b)?.walls ?? [b]);
   const physics = await makePhysics(walls,west.obstacles,roads.surfaceAt,R_BODY);
@@ -232,51 +217,11 @@ async function main() {
     city.acMesh, city.balcMesh, city.railMesh, city.awnMesh, city.tankMesh, city.solarMesh, city.shedMesh,
     roads.trunkMesh, roads.crownMesh, roads.poleMesh, roads.armMesh, roads.headMesh, roads.glowMesh,
     street.poleMesh,
-  ]) visibility.track(mesh);
+  ]) visibility.track(mesh, 54, null, mesh===roads.crownMesh || mesh===roads.trunkMesh ? 480 : 240);
 
-  const landmarks = makeLandmarks(scene, ground, content);
+  const landmarks = makeLandmarks(scene, ground, content, osm.rivers);
 
-  // 郊野树: 避开建筑、路面与河道
-  {
-    const { cols, rows, h, dx, dz } = ground;
-    const occupied = new Set();
-    for (const b of osm.buildings) {
-      for (const [x, z] of b.p) occupied.add(`${Math.round(x / 60)},${Math.round(z / 60)}`);
-    }
-    const wet = new Set(osm.waterMask || []);   // 48m 格, 与 pipeline 的 MASK_CELL 一致
-    const spots = [];
-    for (let r = 2; r < rows - 2; r += 2) {
-      for (let ci = 2; ci < cols - 2; ci += 2) {
-        const x = ci * dx, z = -t.size_m.z + r * dz;
-        const y = h[r * cols + ci];
-        if (y > 320) continue;
-        if (wet.has(Math.floor(x / 48) + ',' + Math.floor(z / 48))) continue;
-        const hR = h[r * cols + Math.min(ci + 2, cols - 1)], hD = h[Math.min(r + 2, rows - 1) * cols + ci];
-        const slope = Math.max(Math.abs(hR - y), Math.abs(hD - y)) / (2 * Math.min(dx, dz));
-        if (slope > 0.6) continue;
-        const rnd = hash(ci * 7919 + r * 104729);
-        const inTown = occupied.has(`${Math.round(x / 60)},${Math.round(z / 60)}`);
-        if (rnd > (inTown ? 0.08 : 0.62)) continue;
-        if (roads.walkAt(x, z) > -1e8) continue;
-        spots.push([x, y, z, 0.7 + rnd * 0.9]);
-      }
-    }
-    const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.25, 0.4, 3, 5),
-      new THREE.MeshStandardMaterial({ color: 0x5d4a35, roughness: 1 }), spots.length);
-    const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(2.6, 0),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true }), spots.length);
-    const mtx = new THREE.Matrix4(), c2 = new THREE.Color();
-    spots.forEach(([x, y, z, s], i) => {
-      mtx.makeScale(s, s, s); mtx.setPosition(x, y + 1.5 * s, z); trunks.setMatrixAt(i, mtx);
-      mtx.setPosition(x, y + 4.2 * s, z); crowns.setMatrixAt(i, mtx);
-      c2.setHSL(0.27 + hash(i * 1.3) * 0.06, 0.42, 0.36 + hash(i * 2.9) * 0.12);
-      crowns.setColorAt(i, c2);
-    });
-    if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
-    scene.add(trunks, crowns);
-    visibility.track(trunks, 256);
-    visibility.track(crowns, 256);
-  }
+  buildGrove(osm,ground,roads,visibility,scene,terrain.material.map);
 
   // 标签
   const seenName = new Set();
@@ -322,44 +267,35 @@ async function main() {
   scene.add(outside);
   const rooms = makeShops(sites,scene,roads.surfaceAt,city.westMats);
   // ================= 光照与天象 =================
-  const hemi = new THREE.HemisphereLight(0xd8e8f5, 0x77775c, 0.9);
-  scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xfff2d8, 1.8);
-  sun.position.set(-3500, 2500, 2600);
-  scene.add(sun);
-  const sky = makeSky();
-  scene.add(sky.mesh);
-  scene.fog = new THREE.FogExp2(0x9a8a92, 0.00042);
+  const sky=makeAtmosphere(scene,renderer);
+  const water=makeWater(waterGeometry,osm.rivers,sky.uniforms,landmarks.wake);
+  outside.add(water.mesh);
 
   const MODES = {
     day: {
-      hemi: [1.05, 0xd8e8f5, 0x8a8a70], sun: [2.0, 0xfff2d8, new THREE.Vector3(-3500, 5000, 2600)],
-      sky: [0x4a7ac0, 0xa9c2dc, 0xd8dce0], fog: [0xb8c6d4, 0.0006],
+      hemi: [1.23, 0xdcefff, 0xbda384], sun: [2.29, 0xffebc8, new THREE.Vector3(.07,.89,.53)],
+      sky: [0x246abe, 0x93d7fc], fog: [0x9cc9d0, 0.00061],
       facade: 0, shop: 0, sign: 0, lamp: 0, pool: 0, lantern: 0, lpool: 0,
     },
     dusk: {
-      hemi: [0.6, 0x8a92b8, 0x5c5548], sun: [1.0, 0xff9a5a, new THREE.Vector3(-4200, 900, 2100)],
-      sky: [0x2e3f6e, 0x8a6a82, 0xe8965a], fog: [0x7a6274, 0.0011],
+      hemi: [1.12, 0xb2b6e7, 0xb07957], sun: [2.45, 0xffaa58, new THREE.Vector3(-.71,.29,-.66)],
+      sky: [0x404b86, 0xffb289], fog: [0xd69880, 0.00105],
       facade: 0.45, shop: 0.75, sign: 0.9, lamp: 1.0, pool: 0.30, lantern: 0.9, lpool: 0.12,
     },
     night: {
-      hemi: [0.72, 0x5a6a92, 0x3a3830], sun: [0.22, 0x9ab0d8, new THREE.Vector3(-3000, 4000, -2000)],
-      sky: [0x0a1226, 0x18243e, 0x2a2f42], fog: [0x1a2034, 0.0009],
+      hemi: [.95, 0x899fda, 0x775d58], sun: [.51, 0xb2dcff, new THREE.Vector3(-.42,.48,-.82)],
+      sky: [0x09162f, 0x304f80], fog: [0x253754, 0.00135],
       facade: 0.95, shop: 0.85, sign: 1.3, lamp: 2.4, pool: 0.55, lantern: 1.4, lpool: 0.38,
     },
   };
   const nightMaps = [...city.facMats, ...city.shpMats, ...city.signMats].map(mat => [mat, mat.emissiveMap]);
+  const times = ['day','dusk','night'];
   let modeName = 'dusk';
   function setMode(name) {
     if (!MODES[name]) name = 'dusk';
     modeName = name;
     const m = MODES[name];
-    hemi.intensity = m.hemi[0]; hemi.color.set(m.hemi[1]); hemi.groundColor.set(m.hemi[2]);
-    sun.intensity = m.sun[0]; sun.color.set(m.sun[1]); sun.position.copy(m.sun[2]);
-    sky.mat.uniforms.topColor.value.setHex(m.sky[0], THREE.LinearSRGBColorSpace);
-    sky.mat.uniforms.midColor.value.setHex(m.sky[1], THREE.LinearSRGBColorSpace);
-    sky.mat.uniforms.botColor.value.setHex(m.sky[2], THREE.LinearSRGBColorSpace);
-    scene.fog.color.set(m.fog[0]); (scene.fog as THREE.FogExp2).density = m.fog[1];
+    sky.setMode(name,m);
     for (const [mat, texture] of nightMaps) {
       const next = name === 'day' ? null : texture;
       if (mat.emissiveMap === next) continue;
@@ -379,8 +315,8 @@ async function main() {
     street.poolMat.visible = m.lpool > 0;
     west.glow.visible = m.shop > 0;
     west.glow.opacity = m.shop * 0.32;
-    document.getElementById('modeName').textContent =
-      name === 'day' ? '白天' : name === 'dusk' ? '黄昏' : '夜';
+    document.querySelectorAll('#menu .time button').forEach((button,i) =>
+      button.setAttribute('aria-pressed',String(times[i] === name)));
   }
 
   // ================= 玩家 =================
@@ -416,6 +352,9 @@ async function main() {
   function move(x:number,z:number,dx:number,dz:number) {
     const result = physics.move(x,z,dx,dz);
     if (fleet.obstructed(x,z,result.x,result.z)) return {x,z,hit:true};
+    if (fleet.mounted && (street.hitsWalker(x,z,result.x,result.z) || online.hitsWalker(x,z,result.x,result.z))) {
+      return {x,z,hit:true};
+    }
     if (rooms.blocked(result.x,result.z,!!fleet.mounted)) {
       // 沿家具和楼梯边缘滑动，保留 Rapier 已经裁过的位移。
       if (!rooms.blocked(result.x,z,!!fleet.mounted)) return {x:result.x,z,hit:true};
@@ -424,7 +363,7 @@ async function main() {
     }
     return result;
   }
-  const hints = vehicleHints(fleet,roads.surfaceAt);
+  const hints = vehicleHints(fleet);
   const online = makeOnline(scene,(x,z)=>rooms.surface(x,z,true),setMode,fleet,rideChanged,notify,rooms.light,stand);
   let profile = readProfile();
   const player = makePlayer(scene,rooms.surface,(x,z,r)=>blocked(x,z,r)||rooms.blocked(x,z,false,true),
@@ -449,6 +388,7 @@ async function main() {
     document.getElementById('flight').textContent = flying ? '落地' : '飞行';
     document.querySelector<HTMLButtonElement>('[data-key="KeyF"]').disabled = flying;
     document.getElementById('motion').hidden = ride === 'walk';
+    document.getElementById('touchLift').hidden = ride !== 'scooter';
     document.getElementById('touchAction').textContent = flying ? '上升' : ride === 'walk' ? '跳跃' : '刹车';
   }
   function resetMotion() {
@@ -510,9 +450,8 @@ async function main() {
     if (s) {
       const name = s.name+(s.id===3 ? rooms.upstairs ? ' · 二楼' : ' · 一楼' : '');
       if (hudStreet.textContent!==name) hudStreet.textContent=name;
-      sitButton.disabled=!rooms.stats.seat && !seatOrigin;
-      sitButton.hidden=rooms.upstairs || rooms.stats.height>0;
-      const action = seatOrigin ? '起身' : rooms.stats.seat ? '坐下' : '靠近椅子';
+      sitButton.hidden=rooms.upstairs || rooms.stats.height>0 || (!rooms.stats.seat && !seatOrigin);
+      const action = seatOrigin ? '起身' : '坐下';
       const sitLabel=sitButton.querySelector('span');
       if (sitLabel.textContent!==action) sitLabel.textContent=action;
       const light=s.light?'关灯':'开灯';
@@ -527,7 +466,10 @@ async function main() {
       viewYaw = yawW; pitchW = -.07;
       vy = jumpOff = landDip = 0; onGround = true;
       player.state.third = true;
-      notify((car.kind === 'bike' ? '自行车' : '小电驴') + ' · 空格刹车 · B 停车下车');
+      const touch = matchMedia('(pointer:coarse)').matches;
+      notify(car.kind === 'scooter'
+        ? (touch ? '前进时按住「翘头」，松开落下' : '小电驴 · 前进时按住 Shift 翘头 · 空格刹车')
+        : (touch ? '自行车 · 点车速表下车' : '自行车 · 空格刹车 · B 停车下车'));
     }
     player.setRide(car?.kind ?? 'walk');
     updateHud();
@@ -594,15 +536,20 @@ async function main() {
       else keys[code] = false;
       return;
     }
-    if (online.waiting && code !== 'KeyL') { keys[code] = false; return; }
+    if (online.waiting && code !== 'KeyL' && code !== 'Tab') { keys[code] = false; return; }
     switch (code) {
+      case 'Tab':
+        release();
+        document.getElementById('place').textContent = hudStreet.textContent;
+        menu.showModal();
+        return;
       case 'KeyJ': release(); directory.showModal(); return;
       case 'KeyE': if (rooms.active) sit(); return;
       case 'KeyR': if (rooms.active) online.roomLight(rooms.active.id,!rooms.active.light); return;
       case 'KeyI': release(); editProfile(profile); return;
       case 'KeyH': release(); helpPanel.showModal(); return;
       case 'KeyL': if (park(true)) online.toggle(); return;
-      case 'KeyG': graphics.cycle(); return;
+      case 'KeyG': graphics.cycle(); notify('画质 · '+document.getElementById('quality').textContent); return;
       case 'KeyP': graphics.togglePanel(); return;
       case 'KeyV': toggleMode(); updateHud(); return;
       case 'KeyM': setMap(true); return;
@@ -610,9 +557,8 @@ async function main() {
         if (mode === 'walk') { player.state.third = !player.state.third; updateHud(); }
         return;
       case 'KeyB': interact(); return;
-      case 'Time': case 'Digit1': case 'Digit2': case 'Digit3': {
-        const times = ['day','dusk','night'];
-        setMode(times[code === 'Time' ? (times.indexOf(modeName)+1)%3 : Number(code.slice(-1))-1]);
+      case 'Digit1': case 'Digit2': case 'Digit3': {
+        setMode(times[Number(code.slice(-1))-1]);
         online.light(modeName);
         return;
       }
@@ -669,7 +615,7 @@ async function main() {
       if (riding) {
         const step = drive.step(riding.kind,dt,keys,px,pz,yawW,move,mouseTurn);
         mouseTurn = 0;
-        fleet.drive(riding,step.x,step.z,step.yaw);
+        fleet.drive(riding,step.x,step.z,step.yaw,dt,step.lifting);
         px = riding.x; pz = riding.z; yawW = riding.yaw;
         speedCur = Math.abs(step.speed);
         const speed = String(Math.round(speedCur*3.6));
@@ -726,7 +672,7 @@ async function main() {
         viewPitch + Math.sin(walkPhase * 2) * (riding ? 0 : 0.006) + Math.sin(bt * 1.5) * 0.0022 * idle,
         viewYaw + Math.sin(bt * 1.05) * 0.0016 * idle,
         sway * 0.5);
-      player.update(camera, dt, bt, px, pz, viewYaw, viewPitch, px-lastX, pz-lastZ, jumpOff, vy, crouch, landDip, seatOrigin ? seatYaw : yawW, riding?.pedal);
+      player.update(camera, dt, bt, px, pz, viewYaw, viewPitch, px-lastX, pz-lastZ, jumpOff, vy, crouch, landDip, seatOrigin ? seatYaw : yawW, riding);
       const fovT = 68 + 6 * Math.min(1, Math.max(0, (speedCur - SPD_WALK) / (SPD_RUN - SPD_WALK))) - (crouch ? 2 : 0);
       fovCur = lerp(fovCur, fovT, 1 - Math.exp(-5 * dt));
       if (Math.abs(camera.fov - fovCur) > 0.01) { camera.fov = fovCur; camera.updateProjectionMatrix(); }
@@ -755,27 +701,28 @@ async function main() {
       requestAnimationFrame(tick);
       return;
     }
-    street.update(dt);
-
     if ((frame++ & 15) === 0 && !rooms.active) {
       const s = streetAt(mode === 'walk' ? px : camera.position.x, mode === 'walk' ? pz : camera.position.z);
       hudStreet.textContent = s || '郊野';
     }
-    sky.mesh.position.copy(camera.position);
+    sky.update(camera,now*.001,graphics.stats.tier);
+    water.update(camera,graphics.stats.tier);
     // 河名标签按距离放大: 固定世界尺寸的 sprite 在几百米外只有十几个像素, 读不出字
     for (const L of riverLbls) {
       const k = Math.min(12, Math.max(1, camera.position.distanceTo(L.p) / 25));
       L.spr.scale.set(L.w * k, L.h * k, 1);
     }
-    const frustum = visibility.update(camera);
+    const frustum = visibility.update(camera,renderer.shadowMap.enabled);
+    street.update(dt,fleet.mounted,camera.position,frustum);
+    street.illuminate(px,pz,modeName,!!rooms.active || mode==='fly');
     rooms.update(camera,frustum,dt,modeName,px,pz,mode==='walk' && !fleet.mounted,online.atDoor);
     outside.visible=rooms.stats.outside;
-    labels.visible=!rooms.active;
+    labels.visible=mode==='fly' && camera.position.y>groundY(camera.position.x,camera.position.z)+55;
     updateShopHud();
     fleet.scan(px,pz);
-    hints.update(camera,mode === 'walk' && !rooms.active,online.waiting);
+    hints.update(mode === 'walk' && !rooms.active,online.waiting);
     vehicles.update(fleet.all,camera,player.state.visible ? null : fleet.mounted?.id ?? null,frustum);
-    landmarks.update(camera.position, frustum);
+    landmarks.update(camera.position, frustum,dt);
     tiles.update(camera.position);
     if (!mapOpen || frame <= 3) graphics.draw();
     else graphics.pause();
@@ -795,6 +742,7 @@ async function main() {
     if (frame === 3) {
       lock.hidden = true;
       hud.hidden = mapOpen;
+      window.setTimeout(()=>{ document.getElementById('guide').hidden=true; },5000);
       window.__ready = true;
       online.joinSelected();
     }

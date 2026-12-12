@@ -83,6 +83,7 @@ export function streamTiles(scene: THREE.Scene, worker: Worker, manifest: Manife
         if (i) g.setAttribute('color', new THREE.InterleavedBufferAttribute(buf, 3, 8));
         g.computeBoundingSphere();
         const mesh = new THREE.Mesh(g, materials[i]);
+        mesh.receiveShadow=true;
         meshes.push(mesh);
         scene.add(mesh);
       });

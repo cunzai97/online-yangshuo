@@ -9,6 +9,10 @@
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
+    <symbol id="menuIcon" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h12"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></symbol>
+    <symbol id="sunset" viewBox="0 0 24 24"><path d="M2 16h20M6 20h12M7 16a5 5 0 0 1 10 0M12 4v3M4 8l2 2m14-2-2 2"/></symbol>
     <symbol id="store" viewBox="0 0 24 24"><path d="M4 11v10h16V11M3 4h18l1 6q-2 4-5 0-3 4-5 0-3 4-5 0-3 4-5 0ZM9 21v-6h6v6M7 10l1-6m4 6V4m5 6-1-6"/></symbol>
     <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 6 0 0 1 16 0v1"/></symbol>
     <symbol id="friends" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-8 14-8 14 0M16 5a3.5 3.5 0 0 1 0 7m2 3q4 1 4 5"/></symbol>
@@ -25,43 +29,58 @@
 </svg>
 <div id="lock" role="status">正在装载阳朔山水…</div>
 <div id="hud" hidden>
-  <header>
-    <div class="glass location">
+  <button class="glass" id="openMenu" data-key="Tab" aria-haspopup="dialog" aria-controls="menu" aria-keyshortcuts="Tab" title="打开漫游手册 · Tab">
       <svg viewBox="0 0 44 44" class="seal" aria-hidden="true">
         <circle cx="22" cy="22" r="21" fill="#ffe3a6"/>
         <circle cx="29" cy="13" r="5" fill="#e78554"/>
         <path d="M3 27Q7 24 8 18C11 8 14 14 15 19Q20 5 23 13C26 20 25 23 29 25Q34 11 38 23L41 27Z" fill="#256a61"/>
         <path d="M6 30Q13 32 22 30T38 30M12 34Q22 36 32 34" stroke="#256a61" fill="none" stroke-width="2"/>
       </svg>
-      <div><strong>网上阳朔</strong><span id="street">西街</span></div>
-      <button data-key="Time" title="切换时间 · 1 / 2 / 3"><svg><use href="#sun"/></svg><span id="modeName"></span></button>
-    </div>
-    <div class="actions">
-      <button class="glass" data-key="KeyL" title="加入或离开同游房间，同游时共享昼夜"><svg><use href="#friends"/></svg><span id="room"></span><kbd>L</kbd></button>
-      <button class="glass" data-key="KeyI" title="人物 · 改名与换装"><svg><use href="#person"/></svg><span id="myName">人物</span><kbd>I</kbd></button>
-    </div>
-  </header>
+      <span id="street">西街</span>
+      <svg aria-label="漫游菜单"><use href="#menuIcon"/></svg>
+  </button>
   <div id="toast" class="glass" role="status" hidden></div>
-  <button id="vehicleHint" class="glass" data-key="KeyB" hidden><svg><use href="#bike"/></svg><span></span></button>
-  <div id="motion" class="glass" hidden><strong id="kmh">0</strong> km/h <span>空格刹车</span></div>
-  <div id="guide">点击街景控制视角 <i></i> WASD 移动 <i></i> I 换装 <i></i> Esc 释放鼠标</div>
+  <button id="vehicleHint" class="glass" data-key="KeyB" hidden><svg><use href="#bike"/></svg><span></span><kbd>B</kbd></button>
+  <button id="motion" class="glass" data-key="KeyB" hidden><strong id="kmh">0</strong> km/h <span>下车</span><kbd>B</kbd></button>
+  <div id="guide">点击街景环顾 <i></i> <kbd>WASD</kbd> 移动 <i></i> <kbd>Tab</kbd> 菜单</div>
   <div class="glass" id="shopTools" hidden>
     <button data-key="KeyE"><span>坐下</span><kbd>E</kbd></button>
     <button data-key="KeyR"><svg><use href="#sun"/></svg><span>关灯</span><kbd>R</kbd></button>
   </div>
-  <nav class="glass" aria-label="漫游工具">
-    <button data-key="KeyB" title="走近街边车辆上车，再按一次停车"><svg><use id="travelIcon" href="#bike"/></svg><span id="travel">找车</span><kbd>B</kbd></button>
-    <button data-key="KeyF" title="切换第一、第三人称"><svg><use href="#camera"/></svg><span id="view">第一人称</span><kbd>F</kbd></button>
-    <button data-key="KeyV"><svg><use href="#fly"/></svg><span id="flight">飞行</span><kbd>V</kbd></button>
-    <button data-key="KeyJ" title="西街 · 六家可进店铺"><svg><use href="#store"/></svg>逛店<kbd>J</kbd></button>
-    <button data-key="KeyM"><svg><use href="#map"/></svg>地图<kbd>M</kbd></button>
-    <button data-key="KeyG"><svg><use href="#layers"/></svg><span id="quality"></span><kbd>G</kbd></button>
-    <button data-key="KeyH"><svg><use href="#help"/></svg>操作<kbd>H</kbd></button>
-  </nav>
   <div id="stick" aria-label="拖动控制方向"><i></i></div><button id="touchAction" class="glass">跳跃</button>
+  <button id="touchLift" class="glass" hidden>翘头</button>
   <div id="credit">© OpenStreetMap contributors · SRTM · Three.js</div>
 </div>
 <button id="closeMap" class="glass" hidden>返回漫游 <kbd>M</kbd></button>
+<dialog id="menu" aria-labelledby="menuTitle">
+  <button class="close" aria-label="返回漫游"><svg><use href="#close"/></svg></button>
+  <header>
+    <h2 id="menuTitle">漫游手册</h2>
+    <div>网上阳朔 <span>·</span> <span id="place"></span></div>
+  </header>
+  <nav aria-label="漫游工具">
+    <div class="people">
+      <button data-key="KeyI"><svg><use href="#person"/></svg><span><b id="myName"></b>改名与换装</span><kbd>I</kbd></button>
+      <button data-key="KeyL" title="加入或离开同游房间"><svg><use href="#friends"/></svg><span><b id="room"></b><span id="roomAction">共享昼夜</span></span><kbd>L</kbd></button>
+    </div>
+    <div class="travel">
+      <button data-key="KeyM"><svg><use href="#map"/></svg>地图<kbd>M</kbd></button>
+      <button data-key="KeyJ"><svg><use href="#store"/></svg>逛店<kbd>J</kbd></button>
+      <button data-key="KeyB" title="走近街边车辆上车，再按一次停车"><svg><use id="travelIcon" href="#bike"/></svg><span id="travel">找车</span><kbd>B</kbd></button>
+      <button data-key="KeyV"><svg><use href="#fly"/></svg><span id="flight">飞行</span><kbd>V</kbd></button>
+    </div>
+    <div class="settings">
+      <div class="time" role="group" aria-label="切换时间">
+        <button data-key="Digit1"><svg><use href="#sun"/></svg>白天</button>
+        <button data-key="Digit2"><svg><use href="#sunset"/></svg>黄昏</button>
+        <button data-key="Digit3"><svg><use href="#moon"/></svg>夜晚</button>
+      </div>
+      <button data-key="KeyF"><svg><use href="#camera"/></svg>视角<span id="view"></span><kbd>F</kbd><svg><use href="#next"/></svg></button>
+      <button data-key="KeyG"><svg><use href="#layers"/></svg>画质<span id="quality"></span><kbd>G</kbd><svg><use href="#next"/></svg></button>
+      <button data-key="KeyH"><svg><use href="#help"/></svg>操作指南<kbd>H</kbd><svg><use href="#next"/></svg></button>
+    </div>
+  </nav>
+</dialog>
 <dialog id="profile" aria-labelledby="profileTitle">
   <button class="close" aria-label="放弃修改"><svg><use href="#close"/></svg></button>
   <div class="portrait">
@@ -90,17 +109,18 @@
   <button class="close" aria-label="关闭操作说明"><svg><use href="#close"/></svg></button>
   <h2 id="helpTitle">漫游指南</h2>
   <dl>
+    <dt>菜单</dt><dd><kbd>Tab</kbd> 打开漫游手册，<kbd>Esc</kbd> 关闭</dd>
     <dt>人物</dt><dd><kbd>I</kbd> 改名、换装　<kbd>L</kbd> 加入或离开同游</dd>
     <dt>视角</dt><dd>点击街景后移动鼠标，<kbd>Esc</kbd> 释放。<kbd>F</kbd> 切换视角，滚轮调远近</dd>
     <dt>步行</dt><dd><kbd>WASD</kbd> 移动　<kbd>Shift</kbd> 跑　<kbd>空格</kbd> 跳　<kbd>C</kbd> 蹲</dd>
-    <dt>骑行</dt><dd><kbd>B</kbd> 走近街边的车上车，再按一次原地停车。<kbd>W/S</kbd> 前进或倒车　<kbd>A/D</kbd> 转向　<kbd>空格</kbd> 刹车</dd>
+    <dt>骑行</dt><dd><kbd>B</kbd> 走近街边的车上车，再按一次原地停车。<kbd>W/S</kbd> 前进或倒车　<kbd>A/D</kbd> 转向　<kbd>空格</kbd> 刹车。小电驴前进时按住 <kbd>Shift</kbd> 翘头，松开落下。</dd>
     <dt>飞行</dt><dd><kbd>V</kbd> 起飞或落地　<kbd>Q/E</kbd> 降低或升高</dd>
     <dt>逛店</dt><dd><kbd>J</kbd> 选店　<kbd>E</kbd> 坐下或起身　<kbd>R</kbd> 开关灯</dd>
     <dt>地图</dt><dd><kbd>M</kbd> 开关地图，滚轮缩放，点击道路传送</dd>
     <dt>光影</dt><dd><kbd>1/2/3</kbd> 白天、黄昏、夜晚，房间内共享</dd>
     <dt>画面</dt><dd><kbd>G</kbd> 切换画质　<kbd>P</kbd> 查看本机性能</dd>
   </dl>
-  <p>触屏可拖动街景看四周，用左侧摇杆移动。靠近车辆后点「上车」。</p>
+  <p>触屏可拖动街景看四周，用左侧摇杆移动。靠近车辆后点骑行提示，点车速表下车。</p>
 </dialog>
 <script type="module" src="./main.ts"></script>
 </body>

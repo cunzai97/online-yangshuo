@@ -1,3 +1,4 @@
+import { NoColorSpace } from 'three';
 import { makeCanvas, canvasTexture, rng } from './util.ts';
 
 // 匾额、漆木、店内陈列色。门框从 160 到 352 像素，门楣离地 2.17m，与立体门柱对齐。
@@ -155,5 +156,15 @@ export function shopfront(i: number) {
     label('桂', left + w - 38, 64, 15, '#ffe6b0');
     return canvasTexture(cv, { repeat: false, aniso: lit ? 4 : 8 });
   }
-  return { day: paint(false), night: paint(true) };
+  // 抛光橱窗和漆匾响应街景环境光，木窗棂仍保留哑光。
+  const [roughness,c] = makeCanvas(256,160);
+  c.fillStyle='#fff'; c.fillRect(0,0,256,160);
+  c.fillStyle='#aaa'; c.fillRect(38,14,180,30);
+  for (const [x,w,n] of [[18,134,3],[168,176,2],[360,134,3]]) {
+    c.fillStyle='#505050';
+    for (let k=0;k<n;k++) c.fillRect((x+k*w/n+4)/2,69,(w/n-8)/2,56);
+  }
+  const map=canvasTexture(roughness,{repeat:false,aniso:2});
+  map.colorSpace=NoColorSpace;
+  return { day: paint(false), night: paint(true), roughness:map };
 }

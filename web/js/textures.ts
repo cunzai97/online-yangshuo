@@ -15,7 +15,7 @@ const WALLS = [
   { base: '#a9654c', kind: 'brick', frame: '#5b4737', band: '#8f5641', trim: '#c98a6e' },
   { base: '#b8c0b7', kind: 'stone', frame: '#5f666a', band: '#a2aba1', trim: '#d3dad2' },
   { base: '#c8d1d8', kind: 'tile', frame: '#4b5661', band: '#b1bcc5', trim: '#e2e9ee' },
-  { base: '#8e9089', kind: 'brick', frame: '#4a382b', band: '#7b7972', trim: '#a8a49a' },   // 西街青砖
+  { base: '#999e9b', kind: 'brick', frame: '#503629', band: '#67716e', trim: '#bcbaa8' },   // 西街青砖
 ];
 
 function wallPattern(c, st, R) {
@@ -200,7 +200,7 @@ export function facadeAtlas(styleIdx) {
   return {
     day: canvasTexture(day, { aniso: 8 }),
     night: canvasTexture(night, { aniso: 4 }),
-    cells,
+    cells, brick:st.kind==='brick',
   };
 }
 
@@ -496,33 +496,6 @@ export function cobbleTexture() {
   return canvasTexture(cv, { aniso: 16 });
 }
 
-export function slabTexture() {
-  const N = 640;                       // 8m x 8m; 青石板 1m 长(沿街) x 0.5m 宽
-  const [cv, c] = makeCanvas(N, N);
-  const R = rng(77);
-  c.fillStyle = '#565b60'; c.fillRect(0, 0, N, N);   // 缝底
-  const sw = 40, sh = 80;
-  for (let r = 0; r * sh < N; r++) {
-    const off = r % 2 ? sw / 2 : 0;
-    for (let x = -sw; x < N + sw; x += sw) {
-      const L = 44 + R() * 14;
-      c.fillStyle = `hsl(${192 + R() * 14}, ${5 + R() * 4}%, ${L}%)`;
-      c.fillRect(x + off + 1.5, r * sh + 1.5, sw - 3, sh - 3);
-      c.fillStyle = 'rgba(255,255,255,0.05)';
-      c.fillRect(x + off + 1.5, r * sh + 1.5, sw - 3, 2);
-    }
-  }
-  for (let i = 0; i < 260; i++) {
-    c.fillStyle = `rgba(30,34,36,${0.03 + R() * 0.05})`;
-    c.fillRect(R() * N, R() * N, 2 + R() * 10, 2 + R() * 8);
-  }
-  for (let i = 0; i < 40; i++) {
-    c.fillStyle = `rgba(210,214,210,${0.02 + R() * 0.03})`;
-    c.beginPath(); c.arc(R() * N, R() * N, 8 + R() * 30, 0, 7); c.fill();
-  }
-  return canvasTexture(cv, { aniso: 8 });
-}
-
 export function roofFlatTexture() {
   const N = 256;                       // 8m x 8m
   const [cv, c] = makeCanvas(N, N);
@@ -542,33 +515,6 @@ export function roofFlatTexture() {
     c.fillStyle = `rgba(35,36,38,${0.03 + R() * 0.045})`;
     c.beginPath();
     c.ellipse(R() * N, R() * N, 10 + R() * 26, 6 + R() * 16, R() * 3.14, 0, 7);
-    c.fill();
-  }
-  return canvasTexture(cv, { aniso: 8 });
-}
-
-export function roofTileTexture() {
-  const N = 256;                       // 4m x 4m
-  const [cv, c] = makeCanvas(N, N);
-  const R = rng(53);
-  c.fillStyle = '#6a4a3c'; c.fillRect(0, 0, N, N);
-  const rowH = 16, colW = 21;
-  for (let r = 0; r * rowH < N; r++) {
-    for (let x = 0; x < N; x += colW) {
-      const v = R();
-      const g = 96 + Math.floor(v * 30);
-      c.fillStyle = `rgb(${g + 14},${g - 14},${g - 26})`;
-      c.fillRect(x + 1, r * rowH, colW - 2, rowH - 3);
-      c.fillStyle = 'rgba(0,0,0,0.30)';
-      c.fillRect(x, r * rowH + rowH - 3, colW, 3);
-    }
-    c.fillStyle = 'rgba(255,240,220,0.08)';
-    c.fillRect(0, r * rowH, N, 2);
-  }
-  for (let i = 0; i < 10; i++) {
-    c.fillStyle = `rgba(30,34,26,${0.03 + R() * 0.05})`;
-    c.beginPath();
-    c.ellipse(R() * N, R() * N, 8 + R() * 20, 5 + R() * 12, R() * 3.14, 0, 7);
     c.fill();
   }
   return canvasTexture(cv, { aniso: 8 });

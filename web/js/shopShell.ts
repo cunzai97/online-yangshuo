@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { canvasTexture, makeCanvas, mergeGeos, rng } from './util.ts';
+import { timberFinish, timberGeometry } from './finishes.ts';
+import { innCat } from './innCat.ts';
 
 // 上段为漆匾，中段为临江山水挂画，底段为灯笼的透光绢面。
 function artwork(name:string, lacquer:number, variant:number) {
@@ -92,8 +94,8 @@ export function shopShell(variant:number,name:string,upper:number,approach:numbe
     for (let i=0;i<uv.count;i++) uv.setY(i,1-(bottom-(bottom-top)*uv.getY(i))/512);
     paint.push(art);
   };
-  const timber = new THREE.MeshStandardMaterial({vertexColors:true,roughness:.85,emissive:0x130b06});
-  const interior = new THREE.MeshStandardMaterial({vertexColors:true,roughness:.94,emissive:0x251709});
+  const timber = new THREE.MeshStandardMaterial({vertexColors:true,...timberFinish(),emissive:0x130b06});
+  const interior = new THREE.MeshStandardMaterial({vertexColors:true,...timberFinish(),emissive:0x251709});
   interior.userData.indoor = true;
   const light = new THREE.MeshStandardMaterial({vertexColors:true,emissive:0xffad48,emissiveIntensity:1.3});
 
@@ -135,6 +137,11 @@ export function shopShell(variant:number,name:string,upper:number,approach:numbe
     }
   }
   storefront(0,Math.max(upper+.1,3.4));
+  // 两扇外窗合并绘制，保留敞开的中门和二层阳台。只从街上看得到玻璃的反光。
+  const windows=mergeGeometries([-1,1].map(side=>new THREE.PlaneGeometry(3.15,1.47).translate(side*2.84,1.41,.014)));
+  const pane=new THREE.MeshStandardMaterial({color:0x94c5d1,metalness:.32,roughness:.13,envMapIntensity:1.8,
+    transparent:true,opacity:.16,depthWrite:false});
+  group.add(new THREE.Mesh(windows,pane));
   for (const s of [-1,1]) out(0x696155,s*2.939,-.36,.02,3.688,.714,.26);
   const doors = [-1,1].map(s=>{
     const pivot = new THREE.Group();
@@ -156,7 +163,7 @@ export function shopShell(variant:number,name:string,upper:number,approach:numbe
       leaf(brass,-s*.128,1.12,.109*face,.042,.36,.04);
       for (const y of [.96,1.28]) leaf(brass,-s*.128,y,.058*face,.07,.067,.09);
     }
-    pivot.add(new THREE.Mesh(mergeGeos(parts),timber));
+    pivot.add(new THREE.Mesh(timberGeometry(parts),timber));
     group.add(pivot);
     return pivot;
   });
@@ -181,6 +188,20 @@ export function shopShell(variant:number,name:string,upper:number,approach:numbe
     for (const y of [2.36,3]) out(brass,x,y,.95,.271,.074,.271,0,0,drum);
     out(0xc63e1b,x,2.22,.95,.047,.274,.047,0,0,drum);
     out(brass,x,2.12,.95,.062,.041,.062,0,0,drum);
+    // 檐下承木与夹角花饰。
+    out(wood,s*4.24,2.90,.31,.18,.13,.92,0,-.62);
+    out(trim,s*4.24,2.67,.15,.255,.117,.366);
+    out(brass,s*4.24,2.67,.34,.083,.083,.025,Math.PI/4);
+    if (variant===0 || variant===2) {
+      out(wood,s*2.86,2.52,.22,3.25,.055,.052);
+      for(let i=-2;i<=2;i++) {
+        const u=s*2.86+i*.586;
+        out(lacquer,u,2.291,.235,.572,.459,.018);
+        out(brass,u,2.124,.25,.572,.023,.018);
+        out(0xffe5ae,u,2.329,.25,.165,.165,.018,Math.PI/4);
+        out(lacquer,u,2.329,.263,.093,.093,.011,Math.PI/4);
+      }
+    }
   }
 
   // 二层木廊、出檐与筒瓦。旅店的栏杆围住可以走出的阳台。
@@ -198,9 +219,35 @@ export function shopShell(variant:number,name:string,upper:number,approach:numbe
   }
   for (const y of [.17,.95]) out(deep,0,deck+y,reach-.058,8.61,.102,.095);
   out(trim,0,deck+1.02,reach-.058,8.72,.054,.126);
+  if (inn) {
+    // 卧板坐在栏杆顶面，向街侧挑出，客人进出仍走原来的过道。
+    out(wood,-.33,deck+1.072,reach+.109,.646,.05,.438);
+    out(brass,-.33,deck+1.071,reach-.111,.638,.012,.006);
+    const cat=innCat();
+    cat.position.set(-.39,deck+1.097,reach+.162);
+    cat.rotation.y=-.37;
+    group.add(cat);
+  }
   for (let i=-8;i<=8;i++) {
     out(wood,i*.5,deck+.55,reach-.057,.062,.77,.063);
     if (i<8) out(trim,i*.5+.25,deck+.55,reach-.057,.045,.84,.047,(i%2 ? 1 : -1)*.56);
+  }
+  // 木栏边的花箱与藤蔓在外侧，不占客栈阳台通行空间。
+  const flowers=[0xf8ba46,0xff9279,0xff6642,0xf05967,0xff8d60,0,0,0xe796da][variant];
+  const leaves=new THREE.IcosahedronGeometry(.5);
+  for (const side of [-1,1]) {
+    const u=side*(variant%2 ? 2.9 : 1.63);
+    out(deep,u,deck+.68,reach+.13,1.83,.27,.31);
+    out(trim,u,deck+.795,reach+.13,1.88,.052,.322);
+    for (let k=0;k<12;k++) {
+      const x=u-.83+k*.151, y=deck+.83+random()*.139;
+      const green=[0x557f39,0x699e4a,0x295c3a][k%3];
+      out(green,x,y,reach+.18,.386,.462,.365,k,0,leaves);
+      out(flowers,x,y+.09,reach+.32,.176,.172,.172,k,0,leaves);
+      if(k%4===0) for(let j=0;j<3;j++) {
+        out(green,x+.061*(j%2),y-.19-j*.166,reach+.35,.189,.32,.183,j-.8,0,leaves);
+      }
+    }
   }
   out(deep,0,top-.174,reach+.13,9.3,.18,.167);
   const eave = reach+.38, tilt = Math.atan2(.34,eave);
@@ -266,7 +313,12 @@ export function shopShell(variant:number,name:string,upper:number,approach:numbe
         room(deep,x,y+h-.213,z,.023,.45,.023);
         room(wood,x,cy+.167,z,.22,.079,.22,0,0,drum);
         glow(0xffdc9a,x,cy,z,.408,.369,.408,0,0,variant%2 ? globe : drum);
-        room(trim,x,cy-.155,z,.385,.032,.385,0,0,drum);
+        const rim = variant%2 ? .25 : .429;
+        for (const s of [-1,1]) room(wood,x,cy+s*.168,z,rim,.038,rim,0,0,drum);
+        if (variant%2===0) for (let k=0;k<10;k++) {
+          const angle=k*Math.PI/5;
+          room(trim,x+Math.cos(angle)*.205,cy,z+Math.sin(angle)*.205,.018,.346,.018);
+        }
       }
     }
   }
@@ -286,8 +338,8 @@ export function shopShell(variant:number,name:string,upper:number,approach:numbe
     }
   }
 
-  group.add(new THREE.Mesh(mergeGeos(outside),timber));
-  group.add(new THREE.Mesh(mergeGeos(inside),interior));
+  group.add(new THREE.Mesh(timberGeometry(outside),timber));
+  group.add(new THREE.Mesh(timberGeometry(inside),interior));
   group.add(new THREE.Mesh(mergeGeos(shades),light));
   group.add(new THREE.Mesh(mergeGeometries(paint),
     new THREE.MeshBasicMaterial({map:artwork(name,lacquer,variant)})));

@@ -46,10 +46,11 @@ wss.on('connection', (ws, req) => {
   const broadcast = (msg, includeSelf = false) => {
     for (const peer of peers.values()) if (includeSelf || peer !== ws) send(peer, msg);
   };
-  function pose({x,y,z,yaw}, walk, seated = false) {
+  function pose({x,y,z,yaw,lifting}, walk, seated = false) {
     const first = !ws.pose;
+    const ride = mounted ? sites[mounted.id].kind : 'walk';
     ws.pose = {type:'pose', id, x,y,z,yaw,walk, seated:seated && walk && !mounted, vehicle:mounted?.id ?? null,
-      ride:mounted ? sites[mounted.id].kind : 'walk'};
+      ride, lifting:ride === 'scooter' && lifting === true};
     broadcast(ws.pose);
     if (first && ws.profile) broadcast(ws.profile);
   }

@@ -48,6 +48,7 @@ export function makeGraphics(scene: THREE.Scene, camera: THREE.PerspectiveCamera
     tier = next;
     stats.tier = tiers[tier];
     stats.post = false;
+    renderer.toneMapping=THREE.ACESFilmicToneMapping;
     post?.dispose();
     post = undefined;
     stats.loading = tier === 2;
@@ -58,6 +59,7 @@ export function makeGraphics(scene: THREE.Scene, camera: THREE.PerspectiveCamera
       const {makePost} = await import('./post.ts');
       if (id !== revision) return;
       post = makePost(renderer, scene, camera);
+      renderer.toneMapping=THREE.NoToneMapping;
       stats.post = true;
       stats.loading = false;
       label.textContent = labels[tier];

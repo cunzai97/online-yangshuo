@@ -42,7 +42,8 @@ function recycle(group:THREE.Group) {
     for (const m of [obj.material].flat()) materials.add(m);
   });
   for (const m of materials) {
-    (m as THREE.MeshStandardMaterial).map?.dispose();
+    const map=(m as THREE.MeshStandardMaterial).map;
+    if (!map?.userData.shared) map?.dispose();
     m.dispose();
   }
 }
@@ -53,6 +54,7 @@ function lighting(house:Shell, furniture:Furnished, on:boolean, night:boolean) {
     if (!(obj instanceof THREE.Mesh)) return;
     for (const mat of [obj.material].flat()) {
       if (!mat.color || mat.transparent) continue;
+      obj.receiveShadow = true;
       const data = mat.userData;
       data.base ??= mat.color.clone();
       mat.color.copy(data.base).multiplyScalar(on ? (night ? 1.55 : 1.05) : (night ? .33 : .72));
@@ -176,7 +178,7 @@ export function makeShops(sites:Site[], scene:THREE.Scene, street:(x:number,z:nu
       const distance = Math.hypot(camera.position.x-s.x,camera.position.z-s.z,camera.position.y-s.floor);
       const near = distance < (s.house ? 55 : 50);
       const detail = distance < (s.detail ? 18 : 15);
-      s.group.visible = s===active || (stats.outside && frustum.intersectsSphere(s.bounds));
+      s.group.visible = s===active || (stats.outside && (distance<11 || frustum.intersectsSphere(s.bounds)));
       s.far.visible = !near;
       if (!near) {
         if (s.house) {
@@ -192,6 +194,9 @@ export function makeShops(sites:Site[], scene:THREE.Scene, street:(x:number,z:nu
       if (!s.house) {
         s.house = shopShell(s.id,s.name,s.upper,s.floor-s.entry);
         if (s.id===3) s.house.group.add(staircase());
+        s.house.group.traverse(o=>{
+          if (o instanceof THREE.Mesh && !o.material.transparent) o.castShadow=o.receiveShadow=true;
+        });
         s.group.add(s.house.group);
       }
       if (!s.furniture || detail!==s.detail) {

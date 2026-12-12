@@ -27,11 +27,12 @@ export function makeVisibility(scene: THREE.Scene) {
     let changed = false;
     for (const cell of cells) {
       let target = null;
-      if (frustum.intersectsBox(cell.box)) {
+      // 镜头外的近处屋檐和树也会把阴影投进画面。
+      if (frustum.intersectsBox(cell.box) || (shadows && mesh.castShadow && cell.box.distanceToPoint(eye)<24)) {
         if (range) {
           if (cell.box.distanceToPoint(position) < range + (cell.target ? 8 : 0)) target = mesh;
         } else {
-          const distance = cell.target === distant ? 64 : 72;
+          const distance = cell.target === distant ? 32 : 40;
           target = distant && cell.box.distanceToPoint(position) > distance ? distant : mesh;
         }
       }
@@ -91,9 +92,11 @@ export function makeVisibility(scene: THREE.Scene) {
       if (!count) {
         if (++hidden === 2 && capacity) {
           allocate(0);
-          // 这些表面各自独占贴图，保留 CPU 画布供回程重新上传。
-          mesh.material.map?.dispose();
-          mesh.material.emissiveMap?.dispose();
+          // 只释放当前表面独占的贴图，共享木料可能正被别的店面使用。
+          const m=mesh.material;
+          for (const tex of new Set([m.map,m.emissiveMap,m.normalMap,m.roughnessMap,m.aoMap])) {
+            if (tex instanceof THREE.Texture && !tex.userData.shared) tex.dispose();
+          }
         }
         return;
       }
@@ -223,10 +226,14 @@ export function makeVisibility(scene: THREE.Scene) {
       g.setAttribute('uv', uv);
     }
     scene.add(low);
-    track(mesh, 32, low);
+    track(mesh, 12, low);
   }
 
-  function update(camera: THREE.PerspectiveCamera) {
+  const eye=new THREE.Vector3();
+  let shadows=false;
+  function update(camera: THREE.PerspectiveCamera, castShadows:boolean) {
+    shadows=castShadows;
+    eye.copy(camera.position);
     camera.updateMatrixWorld();
     frustum.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (const batch of batches) batch(camera.position);

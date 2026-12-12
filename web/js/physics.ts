@@ -1,5 +1,14 @@
 import type { Building, Footprint } from './world.ts';
 
+// 车辆的每个探头沿位移扫过行人圆柱。初始重叠时仍允许往外退。
+export function hitsPerson(x:number,z:number,tx:number,tz:number,px:number,pz:number,radius:number) {
+  const dx=tx-x, dz=tz-z, ax=px-x, az=pz-z;
+  const along = ax*dx+az*dz;
+  if (along<=0) return false;
+  const t = Math.min(1,along/(dx*dx+dz*dz));
+  return (ax-t*dx)**2+(az-t*dz)**2 < radius*radius;
+}
+
 // 把凹形墙体逐边铺成一个静态三角网格，保留门洞和内凹角。地面高度仍由铺装查询决定。
 export async function makePhysics(buildings: Building[], obstacles: Footprint[],
   surfaceAt: (x: number, z: number) => number, radius: number) {

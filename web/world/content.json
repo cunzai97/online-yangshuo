@@ -1,3 +1,4 @@
 [
-  { "id": "xijie_paifang", "at": [3870, -2966], "rot": 0 }
+  { "id": "xijie_paifang", "at": [3870, -2966], "rot": 0 },
+  { "id": "lijiang_raft", "at": [4371.4, -3201.7], "river": "漓江" }
 ]

@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { shopfront } from './shopfront.ts';
+import { roofTiles } from './finishes.ts';
 import { hash, clamp, pushTri, pushTriUp, mkMesh, mergeGeos } from './util.ts';
 import {
   PITCH, FLOORH, SHOPH, CELL_AC, CELL_BALCONY,
-  facadeAtlas, shopTexture, signTexture, roofFlatTexture, roofTileTexture, concreteTexture, railTexture, awningTexture,
+  facadeAtlas, shopTexture, signTexture, roofFlatTexture, concreteTexture, railTexture, awningTexture,
 } from './textures.ts';
 
 const FAC_STYLES = 7, SHOP_STYLES = 18, SIGN_STYLES = 8;
@@ -330,23 +331,25 @@ export function buildCity(osm: import("./world.ts").World, ground: import("./wor
   for (let i = 0; i < FAC_STYLES; i++) {
     const tx = atlases[i];
     const m = new THREE.MeshStandardMaterial({
-      map: tx.day, roughness: 0.86, vertexColors: true,
+      map: tx.day, roughness: 0.83, vertexColors: true,
+      bumpMap: tx.brick ? tx.day : null, bumpScale: .035,
       emissiveMap: tx.night, emissive: new THREE.Color(1, 1, 1), emissiveIntensity: 0,
     });
     facMats.push(m);
     if (fac[i].pos.length) facMeshes.push(mkMesh(fac[i], m));
   }
   for (let i = 0; i < shp.length; i++) {
-    const tx = i < SHOP_STYLES ? shopTexture(i) : shopfront(i - SHOP_STYLES);
+    const tx = i < SHOP_STYLES ? {...shopTexture(i),roughness:null} : shopfront(i - SHOP_STYLES);
     const m = new THREE.MeshStandardMaterial({
-      map: tx.day, roughness: 0.6,
+      map: tx.day, roughness: .72,
+      roughnessMap: tx.roughness,
       emissiveMap: tx.night, emissive: new THREE.Color(1, 1, 1), emissiveIntensity: 0,
     });
     shpMats.push(m);
     if (shp[i].pos.length) shpMeshes.push(mkMesh(shp[i], m));
   }
   const roofMesh = mkMesh(flat, new THREE.MeshStandardMaterial({ map: roofFlatTexture(), roughness: 1 }));
-  const tileMesh = mkMesh(tile, new THREE.MeshStandardMaterial({ map: roofTileTexture(), roughness: 0.9 }));
+  const tileMesh = mkMesh(tile, new THREE.MeshStandardMaterial(roofTiles()));
   const plainMesh = mkMesh(plain, new THREE.MeshStandardMaterial({
     map: concreteTexture(), roughness: 0.95, vertexColors: true, side: THREE.DoubleSide,
   }));

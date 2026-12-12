@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp, lerp } from './util.ts';
 import { outfits, buildOutfit } from './outfits.ts';
 import { placeOnWheels, type Ride } from './ride.ts';
+import type { Vehicle } from './vehicles.ts';
 
 export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number) => number, blocked: import("./world.ts").Blocked, third: boolean, outfit = 0) {
   if (!Number.isInteger(outfit) || !outfits[outfit]) outfit = 0;
@@ -9,11 +10,20 @@ export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number)
   const root = new THREE.Group();
   root.rotation.order = 'YXZ';
   scene.add(root);
-  const material = new THREE.MeshStandardMaterial({vertexColors:true, roughness:.88, emissive:0x1e1916});
+  const material = new THREE.MeshStandardMaterial({vertexColors:true, roughness:.81, emissive:0x221e1a});
+  // 让背光的帽檐、衣袖和背包保留少量反射色，夜间仍能分出衣服的轮廓。
+  material.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>', `
+      float rim=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
+      outgoingLight+=diffuseColor.rgb*(.075+.23*rim)*vec3(1.,.86,.69);
+      #include <opaque_fragment>
+    `);
+  };
   let clothes = buildOutfit(outfit);
   const parts: {key:keyof typeof clothes; mesh:THREE.Mesh}[] = [];
   function part(parent:THREE.Object3D, key:keyof typeof clothes) {
     const mesh = new THREE.Mesh(clothes[key],material);
+    mesh.castShadow=mesh.receiveShadow=true;
     parts.push({key,mesh});
     parent.add(mesh);
     return mesh;
@@ -59,6 +69,7 @@ export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number)
   }
   show(false);
   const minCamera = 1.05;
+  let rideHeight:number|undefined;
   // 落地选角和逐帧避障共用同一条检测线，避免脚下能站、身后却放不下镜头。
   function clearance(x:number,z:number,ground:number,target:number,bx:number,by:number,bz:number,range:number) {
     for (let d=.18; d<=range+.18; d+=.16) {
@@ -96,9 +107,9 @@ export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number)
     }
   }
   // 将握把从车架坐标变换到俯身后的肩部，按两节等长手臂反求肘角。
-  function ridePose(pedal:number) {
+  function ridePose(pedal:number, wheelie:number) {
     const bike = state.ride === 'bike';
-    const hip = bike ? 1.01 : .87, tilt = bike ? -.33 : -.13;
+    const hip = bike ? 1.01 : .87, tilt = bike ? -.33 : -.13-.31*wheelie;
     body.position.y = hip;
     body.rotation.x = tilt;
     const y = (bike ? 1.125 : 1.06)-hip, zHandle = bike ? -.525 : -.50;
@@ -120,12 +131,13 @@ export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number)
   }
   function update(camera: THREE.PerspectiveCamera | null, dt: number, time: number, x: number, z: number,
     yaw: number, pitch: number, dx: number, dz: number, jump: number, vy: number, crouch: boolean, dip: number,
-    heading = yaw, pedal = 0, remoteFloor?:number) {
+    heading = yaw, vehicle?:Vehicle, remoteFloor?:number) {
     sit = lerp(sit,state.seated ? 1 : 0,1-Math.exp(-14*dt));
-    if (!state.third) { show(false); facing = yaw; return; }
+    if (!state.third) { show(false); facing = yaw; rideHeight = undefined; return; }
     const travel = Math.hypot(dx,dz);
     facing ??= yaw;
     const riding = state.ride !== 'walk';
+    const wheelie = vehicle?.wheelie ?? 0;
     if (riding || state.seated) facing = heading;
     else if (travel > 0) {
       const a = Math.atan2(-dx,-dz) - facing;
@@ -137,10 +149,17 @@ export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number)
     duck = lerp(duck, crouch ? 1 : 0, 1-Math.exp(-12*dt));
     phase += travel * 4.1;
     const ground = remoteFloor ?? surfaceAt(x,z);
-    const target = ground + 1.1 + jump - .32*duck - .27*sit;
     if (camera) {
-      const tilt = clamp(pitch-.145,-1.15,.23);
-      const bx = Math.sin(yaw)*Math.cos(tilt), bz = Math.cos(yaw)*Math.cos(tilt);
+      // 跟拍吸收短促的路缘冲击，轮胎和骑手仍然共用真实接地点。
+      if (!riding) rideHeight = undefined;
+      else if (rideHeight === undefined || Math.abs(rideHeight-ground)>1) rideHeight = ground;
+      else rideHeight = lerp(rideHeight,ground,1-Math.exp(-11*dt));
+      const target = (rideHeight ?? ground) + 1.1 + jump - .32*duck - .27*sit;
+      // 翘头时稍向侧后方跟拍，沿同一方向检查镜头遮挡。
+      const follow = THREE.MathUtils.smoothstep(wheelie,0,1);
+      const orbit = yaw + .72*follow;
+      const tilt = clamp(pitch-.145+.10*follow,-1.15,.23);
+      const bx = Math.sin(orbit)*Math.cos(tilt), bz = Math.cos(orbit)*Math.cos(tilt);
       const wanted = zoom + (riding ? .85 : 0) + .5*clamp((speed-2.4)/2.6,0,1);
       distance = lerp(distance,wanted,1-Math.exp(-7*dt));
       if (state.indoor) distance = Math.min(2.05,distance);
@@ -148,7 +167,7 @@ export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number)
       if (distance < minCamera) { show(false); return; }
       state.distance = distance;
       camera.position.set(x+bx*distance,target-Math.sin(tilt)*distance,z+bz*distance);
-      camera.rotation.set(tilt,yaw,0,'YXZ');
+      camera.rotation.set(tilt,orbit,0,'YXZ');
     }
     show(true);
     shadow.position.set(x,ground+.022,z);
@@ -157,8 +176,8 @@ export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number)
     shadow.quaternion.setFromUnitVectors(up,normal.normalize());
     shadow.material.opacity = 1/(1+jump*2);
     if (riding) {
-      placeOnWheels(root,surfaceAt,x,z,facing);
-      ridePose(pedal);
+      placeOnWheels(root,surfaceAt,x,z,facing,wheelie,vehicle?.lean,vehicle?.pitch);
+      ridePose(vehicle?.pedal ?? 0,wheelie);
       return;
     }
     root.position.set(x,ground+jump,z);
@@ -187,12 +206,12 @@ export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number)
       forearm.rotation.x = lerp(.10+.25*stride,1.14,sit);
     }
   }
-  function remote(dt:number,time:number,p:THREE.Vector3,yaw:number,dx:number,dz:number,pedal=0) {
+  function remote(dt:number,time:number,p:THREE.Vector3,yaw:number,dx:number,dz:number,vehicle?:Vehicle) {
     if (Math.hypot(dx,dz) < 0.001) facing = yaw;
     const dy = p.y-surfaceAt(p.x,p.z);
     // 跳跃最高约 0.56m。上下层重叠时，以同游者传来的楼面高度落脚。
     const otherLevel = Math.abs(dy) > .8;
-    update(null,dt,time,p.x,p.z,yaw,0,dx,dz,otherLevel ? 0 : Math.max(0,dy),0,false,0,yaw,pedal,otherLevel ? p.y : undefined);
+    update(null,dt,time,p.x,p.z,yaw,0,dx,dz,otherLevel ? 0 : Math.max(0,dy),0,false,0,yaw,vehicle,otherLevel ? p.y : undefined);
   }
   function dispose() {
     root.removeFromParent();

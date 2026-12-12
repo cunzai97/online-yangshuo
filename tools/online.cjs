@@ -75,7 +75,7 @@ async function test() {
     await customize('西街',3);
     await expectPeer('西街lbi',3,'walk');
     await a.keyboard.press('3');
-    await b.waitForFunction(()=>document.querySelector('#modeName').textContent==='夜');
+    await b.waitForFunction(()=>document.querySelector('[data-key=Digit3]').getAttribute('aria-pressed')==='true');
     await approach(b);
     const start = await bike(a);
     assert.equal(start.kind,'bike');

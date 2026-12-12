@@ -30,7 +30,7 @@ async function measure(browser, name) {
     window.__THREE_DEVTOOLS__.addEventListener('observe', ({ detail }) => {
       if (detail.isWebGLRenderer) window.renderer = detail;
       if (detail.isScene) detail.onAfterRender = (renderer, scene, camera) => {
-        if (window.firstFrame) return;
+        if (window.firstFrame || renderer.getRenderTarget()) return;
         window.camera = camera;
         const gl = renderer.getContext();
         if (sync) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));

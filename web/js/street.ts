@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { hash, lerp, clamp, mergeGeos } from './util.ts';
 import { findSpawn, makeCollision, type VehicleSite, type World } from './world.ts';
+import { createPedestrians } from './pedestrians.ts';
+import { hitsPerson } from './physics.ts';
+import { distanceSq, type Vehicle } from './vehicles.ts';
 
 const TOWN_X = [3200, 6800], TOWN_Z = [-5200, -1200];
 const inTown = (x, z) => x >= TOWN_X[0] && x <= TOWN_X[1] && z >= TOWN_Z[0] && z <= TOWN_Z[1];
@@ -104,12 +107,19 @@ export function buildStreet(osm: import("./world.ts").World, ground: import("./w
   const { surfaceAt, onAsphalt } = roads;
   const meshes = [];
   const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
-  const up = new THREE.Vector3(0, 1, 0), pos = new THREE.Vector3(), scl = new THREE.Vector3(), col = new THREE.Color();
+  const up = new THREE.Vector3(0, 1, 0), pos = new THREE.Vector3(), scl = new THREE.Vector3();
   const T = (x, y, z) => new THREE.Matrix4().makeTranslation(x, y, z);
 
   // ---------------- 步行街灯笼串 ----------------
   const pedLines = (osm.ped || []).filter((l) => l && l.length >= 2).map((l) => resample(l, 2));
   const lanterns = [], wireV = [], poleSpots = [], poolSpots = [];
+  // 路口有交叉的灯串，不能把立杆插在另一条街的通行带或车位里。
+  const paving = roads.segs.filter(s=>s.ped);
+  const inWay = ([x,z]) => paving.some(s => {
+    const dx = x-s.x0, dz = z-s.z0;
+    const dot = dx*(s.x1-s.x0)+dz*(s.z1-s.z0);
+    return dot>=0 && dot<=s.len2 && Math.abs(dx*s.nx+dz*s.nz)<1.65;
+  }) || osm.vehicles.some(v=>(x-v.x)**2+(z-v.z)**2 < 1.1**2);
   for (const line of pedLines) {
     for (let s = 8; s < line.len - 6; s += 12) {
       const p = at(line, s);
@@ -123,6 +133,7 @@ export function buildStreet(osm: import("./world.ts").World, ground: import("./w
       const top = 4.7, sag = 0.55;
       const ends = [];
       for (const sg of [1, -1]) ends.push([p.x + p.nx * half * sg, p.z + p.nz * half * sg]);
+      if (ends.some(inWay)) continue;
       const y0 = surfaceAt(ends[0][0], ends[0][1]);
       const y1 = surfaceAt(ends[1][0], ends[1][1]);
       poleSpots.push([ends[0][0], y0, ends[0][1]], [ends[1][0], y1, ends[1][1]]);
@@ -154,12 +165,19 @@ export function buildStreet(osm: import("./world.ts").World, ground: import("./w
   poleMesh.instanceMatrix.needsUpdate = true;
   if (poleSpots.length) meshes.push(poleMesh);
 
+  const silk = new THREE.SphereGeometry(.27,24,10).scale(1,.84,1);
   const lanGeo = mergeGeos([
-    { geo: new THREE.SphereGeometry(0.27, 12, 9), m: T(0, 0, 0).multiply(new THREE.Matrix4().makeScale(1, 0.84, 1)), c: [0.86, 0.10, 0.08] },
+    { geo: silk, c: [0.86, 0.10, 0.08] },
     { geo: new THREE.CylinderGeometry(0.11, 0.11, 0.07, 10), m: T(0, 0.24, 0), c: [0.85, 0.65, 0.2] },
     { geo: new THREE.CylinderGeometry(0.11, 0.11, 0.07, 10), m: T(0, -0.24, 0), c: [0.85, 0.65, 0.2] },
-    { geo: new THREE.CylinderGeometry(0.012, 0.012, 0.12, 4), m: T(0, 0.31, 0), c: [0.1, 0.1, 0.1] },
+    { geo: new THREE.CylinderGeometry(.012,.012,.08,4), m:T(0,.30,0), c:[.1,.1,.1] },
+    { geo: new THREE.CylinderGeometry(.013,.053,.18,8), m:T(0,-.36,0), c:[.67,.031,.013] },
+    { geo: new THREE.CylinderGeometry(.034,.034,.034,8), m:T(0,-.315,0), c:[1,.52,.089] },
   ]);
+  // 织骨沿经线压暗，灯芯的日夜发光仍由远近景共用。
+  for(let i=0;i<silk.attributes.position.count;i++) {
+    if(Math.round(silk.attributes.uv.getX(i)*24)%2===0) lanGeo.attributes.color.setXYZ(i,.52,.042,.021);
+  }
   const lanMat = new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 0.55, emissive: new THREE.Color(1, 0.1, 0.05), emissiveIntensity: 0,
   });
@@ -173,6 +191,25 @@ export function buildStreet(osm: import("./world.ts").World, ground: import("./w
   lanMesh.count = lanterns.length;
   lanMesh.instanceMatrix.needsUpdate = true;
   if (lanterns.length) meshes.push(lanMesh);
+  // 裁剪器换入新的一批近景时重取静止姿态。绕悬点摆动，避免反复累乘让挂绳漂移。
+  const rest = lanMesh.instanceMatrix.clone();
+  const swing = new THREE.Matrix4();
+  let elapsed=0, version=-1;
+  function sway(dt:number) {
+    elapsed+=dt;
+    if (!dt || !lanMesh.count) return;
+    const matrix=lanMesh.instanceMatrix;
+    if (version!==matrix.version) rest.array.set(matrix.array.subarray(0,lanMesh.count*16));
+    for (let i=0;i<lanMesh.count;i++) {
+      mtx.fromArray(rest.array,i*16);
+      const {x,z}=pos.setFromMatrixPosition(mtx);
+      const angle=.092*Math.sin(elapsed*2.68+x*.39+z*.61)+.041*Math.sin(elapsed*1.17+z*.23);
+      swing.makeRotationZ(angle).setPosition(.34*Math.sin(angle),.34*(1-Math.cos(angle)),0);
+      lanMesh.setMatrixAt(i,mtx.multiply(swing));
+    }
+    matrix.needsUpdate=true;
+    version=matrix.version;
+  }
 
   const wireGeo = new THREE.BufferGeometry();
   wireGeo.setAttribute('position', new THREE.Float32BufferAttribute(wireV, 3));
@@ -201,6 +238,54 @@ export function buildStreet(osm: import("./world.ts").World, ground: import("./w
   poolMesh.instanceMatrix.needsUpdate = true;
   if (poolSpots.length) meshes.push(poolMesh);
 
+  // 光晕与可见灯笼共用实例矩阵。用最近两串的暖光照亮行人、青石和店铺，远处保留地面光斑。
+  const halo = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.82,1.82),
+    new THREE.ShaderMaterial({
+      transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+      vertexShader:`
+        varying vec2 offset;
+        void main(){
+          offset=uv-.5;
+          vec4 center=modelViewMatrix*instanceMatrix[3];
+          center.xy+=position.xy;
+          gl_Position=projectionMatrix*center;
+        }`,
+      fragmentShader:`
+        varying vec2 offset;
+        void main(){
+          float r=dot(offset,offset);
+          gl_FragColor=vec4(1.,.36,.075,.37*exp(-21.*r));
+        }`,
+    }),lanMesh.count);
+  halo.instanceMatrix=lanMesh.instanceMatrix;
+  halo.frustumCulled=false;
+  const lights=[new THREE.PointLight(0xffa34f,0,10,1.8),new THREE.PointLight(0xffac5d,0,10,1.8)];
+  meshes.push(halo,...lights);
+  function illuminate(x:number,z:number,mode:string,indoors:boolean) {
+    halo.count=lanMesh.count;
+    halo.visible=mode!=='day' && halo.count>0;
+    const lit=mode!=='day' && !indoors;
+    for(const light of lights) light.visible=lit;
+    if(!lit) return;
+    let first=Infinity, second=Infinity;
+    for (const [cx,y,cz] of poolSpots) {
+      const d=(x-cx)**2+(z-cz)**2;
+      if(d>=second) continue;
+      if(d<first) {
+        second=first; first=d;
+        lights[1].position.copy(lights[0].position);
+        lights[0].position.set(cx,y+3.52,cz);
+      } else {
+        second=d;
+        lights[1].position.set(cx,y+3.52,cz);
+      }
+    }
+    lights.forEach((light,i)=>{
+      const distance=Math.sqrt(i?second:first);
+      light.intensity=(mode==='night'?12:6)*(1-THREE.MathUtils.smoothstep(distance,6,12));
+    });
+  }
+
   // ---------------- 行人 ----------------
   const NPC_N = 78;
   const SHIRTS = [0xb8493a, 0x3f6fa8, 0xd8d2c4, 0x4d7f58, 0x8a5a9a, 0xd9a441, 0x2f3b4a, 0xc96f8a, 0x6d8a9c, 0xe8e2d6];
@@ -217,71 +302,68 @@ export function buildStreet(osm: import("./world.ts").World, ground: import("./w
       off: (hash(i * 7.9) - 0.5) * 6.4,
       phase: hash(i * 11.3) * 6.28,
       scale: 0.92 + hash(i * 13.7) * 0.16,
+      style: Math.floor(hash(i*13.25+8)*4),
       shirt: SHIRTS[Math.floor(hash(i * 17.1) * SHIRTS.length)],
       pants: [0x2b3440, 0x3a3a3a, 0x4a3f33, 0x24303f][Math.floor(hash(i * 19.3) * 4)],
-      skin: [0xe8c4a0, 0xd9ad88, 0xf0cfb0][Math.floor(hash(i * 23.9) * 3)],
+      skin: [0xffc99b, 0xe5ac83, 0xffdbb9][Math.floor(hash(i * 23.9) * 3)],
     });
   }
   const N = npcs.length;
-  const mk = (geo, mat, n = N) => new THREE.InstancedMesh(geo, mat, Math.max(1, n));
-  const std = (o) => new THREE.MeshStandardMaterial({ roughness: 0.85, ...o });
-  const torsoMesh = mk(new THREE.BoxGeometry(0.42, 0.6, 0.24), std({ color: 0xffffff }));
-  const headMesh = mk(new THREE.SphereGeometry(0.125, 10, 8), std({ color: 0xffffff }));
-  const hairMesh = mk(new THREE.SphereGeometry(0.135, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.45), std({ color: 0x1c1814 }));
-  const legMesh = mk(new THREE.BoxGeometry(0.16, 0.82, 0.18), std({ color: 0xffffff }), N * 2);
-  const armMesh = mk(new THREE.BoxGeometry(0.11, 0.58, 0.12), std({ color: 0xffffff }), N * 2);
-  npcs.forEach((p, i) => {
-    torsoMesh.setColorAt(i, col.setHex(p.shirt));
-    headMesh.setColorAt(i, col.setHex(p.skin));
-    // 四肢是 i*2 / i*2+1 两个实例, 颜色要写到这两个槽上
-    legMesh.setColorAt(i * 2, col.setHex(p.pants));
-    legMesh.setColorAt(i * 2 + 1, col.setHex(p.pants));
-    armMesh.setColorAt(i * 2, col.setHex(p.shirt));
-    armMesh.setColorAt(i * 2 + 1, col.setHex(p.shirt));
-  });
-  for (const m of [torsoMesh, headMesh, hairMesh, legMesh, armMesh]) {
-    m.frustumCulled = false;
-    if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    if (N) meshes.push(m);
+  const people = createPedestrians(N,surfaceAt);
+  if (N) meshes.push(...people.meshes);
+  const stats = { lanterns: lanterns.length, npcs: N, visible:0, contacts:0, poles:0, bikes:osm.vehicles.length };
+  function hitsWalker(x:number,z:number,tx:number,tz:number) {
+    for (const p of npcs) {
+      if (Math.abs(p.x-x)>2 || Math.abs(p.z-z)>2) continue;
+      if (hitsPerson(x,z,tx,tz,p.x,p.z,.38+.32*p.scale)) {
+        stats.contacts++;
+        return true;
+      }
+    }
+    return false;
   }
-
-  const base = new THREE.Matrix4(), tmp = new THREE.Matrix4(), rot = new THREE.Matrix4(), out = new THREE.Matrix4();
-  const place = (im, i, hx, hy, hz, ang, len) => {
-    out.copy(base);
-    tmp.makeTranslation(hx, hy, hz); out.multiply(tmp);
-    if (ang) { rot.makeRotationX(ang); out.multiply(rot); }
-    if (len) { tmp.makeTranslation(0, -len / 2, 0); out.multiply(tmp); }
-    im.setMatrixAt(i, out);
-  };
-  const update = (dt) => {
-    for (let i = 0; i < N; i++) {
-      const p = npcs[i];
+  const bounds = new THREE.Sphere(new THREE.Vector3(),1.1);
+  const update = (dt:number, rider:Vehicle|null, camera?:THREE.Vector3, frustum?:THREE.Frustum) => {
+    sway(dt);
+    people.begin();
+    let visible = 0;
+    for (const p of npcs) {
+      const last = p.s;
       p.s += p.dir * p.speed * dt;
       if (p.s > p.line.len - 1.5) { p.s = p.line.len - 1.5; p.dir = -1; }
       if (p.s < 1.5) { p.s = 1.5; p.dir = 1; }
       const a = at(p.line, p.s);
-      const x = a.x + a.nx * p.off, z = a.z + a.nz * p.off;
+      let x = a.x + a.nx * p.off, z = a.z + a.nz * p.off;
+      // 车停下后，迎面走来的行人也不能继续穿过车身。优先侧让，无路时折返。
+      if (rider && Math.abs(x-rider.x)<2 && Math.abs(z-rider.z)<2 && distanceSq(rider,x,z)<.9**2) {
+        const side = (x-rider.x)*a.nx+(z-rider.z)*a.nz;
+        const shift = (side<0 ? -1 : 1)*dt*1.7;
+        const sx = p.x+a.nx*shift, sz = p.z+a.nz*shift;
+        if (Math.abs(p.off+shift)<3.3 && !blocked(sx,sz,.33) && distanceSq(rider,sx,sz)>distanceSq(rider,p.x,p.z)) {
+          p.s=last; p.off+=shift; x=sx; z=sz;
+        } else if (distanceSq(rider,x,z)<distanceSq(rider,p.x,p.z)) {
+          p.s=last; p.dir*=-1; x=p.x; z=p.z;
+        }
+      }
+      if (dt>0) p.phase += Math.hypot(x-p.x,z-p.z) / (.18 * p.scale);
+      p.x=x; p.z=z;
+      // 碰撞始终跟随真实坐标，只为近处、镜头内的行人提交肢体矩阵。
+      if (camera && (x-camera.x)**2+(z-camera.z)**2>140**2) continue;
       const y = surfaceAt(x, z);
-      // 朝向沿行走方向, 转弯时平滑过去
-      const hx = a.tx * p.dir, hz = a.tz * p.dir;
-      p.yaw = p.yaw === undefined ? Math.atan2(hx, hz) : p.yaw + (Math.atan2(hx, hz) - p.yaw) * Math.min(1, dt * 6);
-      p.phase += p.speed * dt * 3.4;
-      const sw = Math.sin(p.phase) * 0.55;
-      base.makeRotationY(p.yaw);
-      base.scale(scl.set(p.scale, p.scale, p.scale));
-      base.setPosition(x, y, z);
-      place(torsoMesh, i, 0, 1.1, 0, 0, 0);
-      place(headMesh, i, 0, 1.49, 0, 0, 0);
-      place(hairMesh, i, 0, 1.51, 0, 0, 0);
-      place(legMesh, i * 2, 0.11, 0.82, 0, sw, 0.82);
-      place(legMesh, i * 2 + 1, -0.11, 0.82, 0, -sw, 0.82);
-      place(armMesh, i * 2, 0.245, 1.38, 0, -sw * 0.8, 0.58);
-      place(armMesh, i * 2 + 1, -0.245, 1.38, 0, sw * 0.8, 0.58);
+      bounds.center.set(x,y+.86,z);
+      if (frustum && !frustum.intersectsSphere(bounds)) continue;
+      visible++;
+      // 和主角一样沿 -Z 走，角差折返避免跨越 ±π 时原地转一圈。
+      const yaw = Math.atan2(-a.tx*p.dir,-a.tz*p.dir);
+      p.yaw ??= yaw;
+      const turn = yaw-p.yaw;
+      p.yaw += Math.atan2(Math.sin(turn),Math.cos(turn)) * (1-Math.exp(-9*dt));
+      people.draw(p,y);
     }
-    if (!N) return;
-    for (const m of [torsoMesh, headMesh, hairMesh, legMesh, armMesh]) m.instanceMatrix.needsUpdate = true;
+    stats.visible = visible;
+    people.finish();
   };
-  update(0);
+  update(0,null);
 
   // ---------------- 城外电线杆 + 下垂电线 ----------------
   const poles = [], wireV2 = [];
@@ -337,8 +419,6 @@ export function buildStreet(osm: import("./world.ts").World, ground: import("./w
   wireGeo2.setAttribute('position', new THREE.Float32BufferAttribute(wireV2, 3));
   if (wireV2.length) meshes.push(new THREE.LineSegments(wireGeo2, new THREE.LineBasicMaterial({ color: 0x161616 })));
 
-  return {
-    meshes, update, lanMat, poolMat, lanMesh, poleMesh, poleSpots,
-    stats: { lanterns: lanterns.length, npcs: N, poles: poles.length, bikes: osm.vehicles.length },
-  };
+  stats.poles = poles.length;
+  return {meshes, update, illuminate, hitsWalker, lanMat, poolMat, lanMesh, poleMesh, poleSpots, stats};
 }
