@@ -61,11 +61,15 @@ export function mkMesh(bag, mat) {
 
 // 把几个几何体按各自变换烘成一个带顶点色的几何体(没有 BufferGeometryUtils, 自己拼)
 export function mergeGeos(list) {
-  const pos = [], nor = [], col = [];
+  const pos = [], nor = [], col = [], index = [];
   for (const { geo, m, c = [1, 1, 1] } of list) {
-    const g = geo.index ? geo.toNonIndexed() : geo.clone();
+    const g = geo.clone();
     if (m) g.applyMatrix4(m);
     const p = g.attributes.position.array, n = g.attributes.normal.array;
+    const offset = pos.length / 3;
+    for (let i = 0; i < (g.index?.count ?? p.length / 3); i++) {
+      index.push(offset + (g.index ? g.index.getX(i) : i));
+    }
     for (let i = 0; i < p.length; i += 3) {
       pos.push(p[i], p[i + 1], p[i + 2]);
       nor.push(n[i], n[i + 1], n[i + 2]);
@@ -73,6 +77,7 @@ export function mergeGeos(list) {
     }
   }
   const out = new THREE.BufferGeometry();
+  out.setIndex(index);
   out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));

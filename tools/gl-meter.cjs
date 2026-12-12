@@ -1,0 +1,60 @@
+// 由 Playwright 在页面启动前注入。统计 WebGL2 请求的存储量，不含驱动开销和帧缓冲。
+module.exports = function installMeter() {
+  const proto = WebGL2RenderingContext.prototype;
+  const sizes = new WeakMap();
+  const stats = { bufferBytes: 0, textureBytes: 0, peakBytes: 0, freedBytes: 0, unsupported: 0 };
+  window.glMeter = () => ({ ...stats });
+
+  function watch(method, record) {
+    const original = proto[method];
+    proto[method] = function (...args) {
+      const result = original.apply(this, args);
+      record.apply(this, args);
+      return result;
+    };
+  }
+
+  function resize(key, object, bytes) {
+    if (!object) return;
+    const old = sizes.get(object) || 0;
+    stats[key] += bytes - old;
+    stats.freedBytes += Math.max(0, old - bytes);
+    stats.peakBytes = Math.max(stats.peakBytes, stats.bufferBytes + stats.textureBytes);
+    sizes.set(object, bytes);
+  }
+
+  watch('bufferData', function (target, data, usage, offset = 0, length = 0) {
+    if (data == null) return;
+    let binding;
+    if (target === this.ARRAY_BUFFER) binding = this.ARRAY_BUFFER_BINDING;
+    else if (target === this.ELEMENT_ARRAY_BUFFER) binding = this.ELEMENT_ARRAY_BUFFER_BINDING;
+    else if (target === this.UNIFORM_BUFFER) binding = this.UNIFORM_BUFFER_BINDING;
+    else return stats.unsupported++;
+    const stride = data.BYTES_PER_ELEMENT || 1;
+    const bytes = typeof data === 'number' ? data : length ? length * stride : data.byteLength - offset * stride;
+    resize('bufferBytes', this.getParameter(binding), bytes);
+  });
+  watch('deleteBuffer', buffer => resize('bufferBytes', buffer, 0));
+
+  // r160 的 CanvasTexture 和普通图片均走 texStorage2D，非方形贴图逐级计算 mip。
+  watch('texStorage2D', function (target, levels, format, width, height) {
+    if (target !== this.TEXTURE_2D || (format !== this.RGBA8 && format !== this.SRGB8_ALPHA8)) {
+      stats.unsupported++;
+      return;
+    }
+    let bytes = 0;
+    for (let i = 0; i < levels; i++) {
+      bytes += width * height * 4;
+      width = Math.max(1, width >> 1);
+      height = Math.max(1, height >> 1);
+    }
+    resize('textureBytes', this.getParameter(this.TEXTURE_BINDING_2D), bytes);
+  });
+  watch('deleteTexture', texture => resize('textureBytes', texture, 0));
+  // 忽略 Three.js 初始化的 1×1 空纹理，出现其它分配路径时标记统计不完整。
+  for (const method of ['texImage2D', 'texImage3D', 'texStorage3D']) {
+    watch(method, (target, level, format, w, h) => {
+      if (w !== 1 || h !== 1) stats.unsupported++;
+    });
+  }
+};

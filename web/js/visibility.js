@@ -1,0 +1,215 @@
+import * as THREE from 'three';
+import { mergeGeos } from './util.js';
+
+// 只注册世界坐标下的静态物件。按格裁剪，按材质批量画，避免每个格子都增加一次 draw call。
+export function makeVisibility(scene) {
+  const frustum = new THREE.Frustum(), vp = new THREE.Matrix4();
+  const batches = [];
+
+  function cellAt(grid, size, x, z) {
+    const key = Math.floor(x / size) + ',' + Math.floor(z / size);
+    let cell = grid.get(key);
+    if (!cell) {
+      cell = { box: new THREE.Box3(), ids: [] };
+      grid.set(key, cell);
+    }
+    return cell;
+  }
+
+  function upload(attribute, count, offset = 0) {
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(offset * attribute.itemSize, count * attribute.itemSize);
+    attribute.needsUpdate = true;
+  }
+
+  // 只有可见格子或细节层发生变化才重填缓冲。切换距离留 8m 回差，避免临界点抖动。
+  function select(cells, mesh, position, distant) {
+    let changed = false;
+    for (const cell of cells) {
+      let target = null;
+      if (frustum.intersectsBox(cell.box)) {
+        const distance = cell.target === distant ? 64 : 72;
+        target = distant && cell.box.distanceToPoint(position) > distance ? distant : mesh;
+      }
+      if (cell.target !== target) {
+        cell.target = target;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  // 建筑、路面在 CPU 侧按格整理。每种材质只用一个可复用的显存缓冲区。
+  function streamSurface(mesh, cells) {
+    const source = mesh.geometry;
+    source.computeBoundingSphere();
+    const sphere = source.boundingSphere;
+    const total = source.attributes.position.count;
+    const names = Object.keys(source.attributes);
+    for (const cell of cells) {
+      cell.count = cell.ids.length;
+      cell.data = {};
+      for (const name of names) {
+        const attr = source.attributes[name];
+        const packed = new THREE.BufferAttribute(new Float32Array(cell.count * attr.itemSize), attr.itemSize);
+        for (let i = 0; i < cell.count; i++) packed.copyAt(i, attr, cell.ids[i]);
+        cell.data[name] = packed;
+      }
+      cell.ids = null;
+    }
+    mesh.frustumCulled = false;
+    mesh.geometry = new THREE.BufferGeometry();
+    let capacity = 0, used = 0, hidden = 0;
+    function allocate(count) {
+      mesh.geometry.dispose();
+      const g = mesh.geometry = new THREE.BufferGeometry();
+      g.boundingSphere = sphere;
+      capacity = Math.min(total, Math.ceil(count * 1.25));
+      if (!capacity) return;
+      for (const name of names) {
+        const size = cells[0].data[name].itemSize;
+        g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(capacity * size), size)
+          .setUsage(THREE.DynamicDrawUsage));
+      }
+      const Index = capacity >= 65535 ? Uint32Array : Uint16Array;
+      g.setIndex(new THREE.BufferAttribute(new Index(capacity), 1).setUsage(THREE.DynamicDrawUsage));
+    }
+    batches.push(() => {
+      const changed = select(cells, mesh);
+      if (!changed && hidden !== 1) return;
+      let count = 0, missing = 0;
+      for (const c of cells) {
+        if (!c.target) continue;
+        count += c.count;
+        if (c.offset == null) missing += c.count;
+      }
+      mesh.visible = count > 0;
+      if (!count) {
+        if (++hidden === 2 && capacity) {
+          allocate(0);
+          // 这些表面各自独占贴图，保留 CPU 画布供回程重新上传。
+          mesh.material.map?.dispose();
+          mesh.material.emissiveMap?.dispose();
+        }
+        return;
+      }
+      hidden = 0;
+      // 优先复用驻留格子，尾部放不下时压实，低于半满时归还多余空间。
+      const resize = count > capacity || count * 2 < capacity;
+      if (resize || used + missing > capacity) {
+        used = 0;
+        for (const c of cells) c.offset = null;
+      }
+      if (resize) allocate(count);
+      const { attributes, index } = mesh.geometry;
+      const start = used;
+      let n = 0;
+      for (const c of cells) {
+        if (!c.target) continue;
+        if (c.offset == null) {
+          c.offset = used;
+          for (const name of names) {
+            const attr = attributes[name];
+            attr.array.set(c.data[name].array, used * attr.itemSize);
+          }
+          used += c.count;
+        }
+        for (let j = 0; j < c.count; j++) index.array[n++] = c.offset + j;
+      }
+      if (used > start) for (const name of names) upload(attributes[name], used - start, start);
+      mesh.geometry.setDrawRange(0, n);
+      upload(index, n);
+    });
+  }
+
+  // 地形共享格点，保留索引网格。建筑、路面按完整三角形分格，不改变碰撞数据。
+  function surface(mesh, size = 256) {
+    const g = mesh.geometry, pos = g.attributes.position;
+    const count = g.index?.count ?? pos.count;
+    const grid = new Map(), point = new THREE.Vector3();
+    for (let i = 0; i < count; i += 3) {
+      const first = g.index ? g.index.getX(i) : i;
+      const cell = cellAt(grid, size, pos.getX(first), pos.getZ(first));
+      for (let j = i; j < i + 3; j++) {
+        const id = g.index ? g.index.getX(j) : j;
+        cell.ids.push(id);
+        cell.box.expandByPoint(point.fromBufferAttribute(pos, id));
+      }
+    }
+    const cells = [...grid.values()];
+    if (!g.index) return streamSurface(mesh, cells);
+    const Index = pos.count >= 65535 ? Uint32Array : Uint16Array;
+    for (const cell of cells) cell.ids = new Index(cell.ids);
+    const index = new THREE.BufferAttribute(new Index(count), 1).setUsage(THREE.DynamicDrawUsage);
+    g.setIndex(index);
+    batches.push(() => {
+      if (!select(cells, mesh)) return;
+      let n = 0;
+      for (const cell of cells) {
+        if (!cell.target) continue;
+        index.array.set(cell.ids, n);
+        n += cell.ids.length;
+      }
+      g.setDrawRange(0, n);
+      if (n) upload(index, n);
+    });
+  }
+
+  function track(mesh, size = 128, distant = null) {
+    if (!mesh.count) return;
+    const matrices = mesh.instanceMatrix.clone();
+    const colors = mesh.instanceColor?.clone();
+    const grid = new Map();
+    const m = new THREE.Matrix4(), bounds = new THREE.Box3();
+    mesh.geometry.computeBoundingBox();
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, m);
+      const cell = cellAt(grid, size, m.elements[12], m.elements[14]);
+      // 用完整几何范围，跨格的树冠、阳台等不能在视野边缘消失。
+      cell.box.union(bounds.copy(mesh.geometry.boundingBox).applyMatrix4(m));
+      cell.ids.push(i);
+    }
+    const cells = [...grid.values()];
+    const levels = distant ? [mesh, distant] : [mesh];
+    for (const level of levels) {
+      level.frustumCulled = false;
+      level.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      level.instanceColor?.setUsage(THREE.DynamicDrawUsage);
+    }
+    batches.push(position => {
+      if (!select(cells, mesh, position, distant)) return;
+      for (const level of levels) level.count = 0;
+      for (const { target, ids } of cells) {
+        if (!target) continue;
+        for (const i of ids) {
+          target.instanceMatrix.copyAt(target.count, matrices, i);
+          if (colors) target.instanceColor.copyAt(target.count, colors, i);
+          target.count++;
+        }
+      }
+      for (const level of levels) {
+        if (!level.count) continue;
+        upload(level.instanceMatrix, level.count);
+        if (level.instanceColor) upload(level.instanceColor, level.count);
+      }
+    });
+  }
+
+  // 远处只保留灯体，和近景共享材质，昼夜切换时亮度一致。
+  function lanterns(mesh, radius, heightScale, color) {
+    if (!mesh.count) return;
+    const geo = new THREE.IcosahedronGeometry(radius).scale(1, heightScale, 1);
+    const low = new THREE.InstancedMesh(mergeGeos([{ geo, c: color }]), mesh.material, mesh.count);
+    scene.add(low);
+    track(mesh, 32, low);
+  }
+
+  function update(camera) {
+    camera.updateMatrixWorld();
+    frustum.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (const batch of batches) batch(camera.position);
+    return frustum;
+  }
+
+  return { surface, track, lanterns, update };
+}

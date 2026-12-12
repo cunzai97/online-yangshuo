@@ -318,7 +318,7 @@ export function buildStreet(osm, ground, roads, blocked) {
   if (bikes.length) meshes.push(bikeMesh);
 
   return {
-    meshes, update, lanMat, poolMat,
+    meshes, update, lanMat, poolMat, lanMesh, bikeMesh, poleMesh,
     stats: { lanterns: lanterns.length, npcs: N, poles: poles.length, bikes: bikes.length },
   };
 }

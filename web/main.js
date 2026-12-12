@@ -4,14 +4,16 @@ import { makeGround, buildTerrain } from './js/terrain.js';
 import { buildCity } from './js/city.js';
 import { buildRoads } from './js/roads.js';
 import { buildStreet } from './js/street.js';
-import { loadContent } from './js/loader.js';
+import { makeLandmarks } from './js/loader.js';
+import { makeVisibility } from './js/visibility.js';
 import { makeWorldMap, drawMapOverlay, clampZoom, mapPoint, nearestPlace } from './js/map2d.js';
 
 // 角度差折到 (-π, π], 用于朝向缓动走最短弧
 const wrapA = (a) => { a = (a + Math.PI) % (2 * Math.PI); return (a < 0 ? a + 2 * Math.PI : a) - Math.PI; };
 
-async function loadJSON(p) {
+async function loadJSON(p, optional = false) {
   const r = await fetch(p);
+  if (optional && r.status === 404) return [];
   if (!r.ok) throw new Error(p + ' ' + r.status);
   return r.json();
 }
@@ -111,7 +113,9 @@ function makeCollision(buildings) {
 }
 
 async function main() {
-  const [t, osm] = await Promise.all([loadJSON('world/terrain.json'), loadJSON('world/osm.json')]);
+  const [t, osm, content] = await Promise.all([
+    loadJSON('world/terrain.json'), loadJSON('world/osm.json'), loadJSON('world/content.json', true),
+  ]);
   const ground = makeGround(t);
   const { groundY } = ground;
 
@@ -125,7 +129,10 @@ async function main() {
   // near 不能太小: 24 位深度下 near=0.15 时 500m 外的共面墙就开始闪
   const camera = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.4, 12000);
 
-  scene.add(buildTerrain(t, ground));
+  const visibility = makeVisibility(scene);
+  const terrain = buildTerrain(t, ground);
+  visibility.surface(terrain, 512);
+  scene.add(terrain);
 
   // 水面: OSM 多边形 + 河带。河带是 pipeline 由 river 中心线外扩两岸生成的,
   // 每站带自己的水面高程 —— 一条河只用一个 y 会把水面切穿山体或吊在半空
@@ -165,8 +172,6 @@ async function main() {
   }
 
   // 手模场景需要净空: 内容放置点半径内的建筑(真实+补楼)剔除, 否则牌坊糊在楼群里
-  let content = [];
-  try { content = await loadJSON('world/content.json'); } catch (e) { /* 空放置表合法 */ }
   const keep = content.map((e) => [e.at[0], e.at[1], 16]);
   if (keep.length) {
     osm.buildings = osm.buildings.filter((b) => !keep.some(([kx, kz, r]) =>
@@ -228,7 +233,7 @@ async function main() {
   const { blocked } = makeCollision(osm.buildings);
 
   // M 键俯视地图: 底图烘一次(含西街补的铺面, 让地图和你眼前看到的世界同一份数据), 每帧只切窗口
-  const worldMap = makeWorldMap(osm, content);
+  let worldMap;
   const mapCv = document.createElement('canvas');
   mapCv.id = 'worldmap';
   Object.assign(mapCv.style, {
@@ -239,7 +244,14 @@ async function main() {
   const mapCtx = mapCv.getContext('2d');
   let mapOpen = false, mapZoom = 800;
   const sizeMap = () => { mapCv.width = innerWidth; mapCv.height = innerHeight; };
-  const setMap = (v) => { mapOpen = v; mapCv.style.display = v ? 'block' : 'none'; if (v) sizeMap(); };
+  const setMap = (v) => {
+    mapOpen = v;
+    mapCv.style.display = v ? 'block' : 'none';
+    if (v) {
+      worldMap ??= makeWorldMap(osm, content);
+      sizeMap();
+    }
+  };
   addEventListener('wheel', (e) => {
     if (!mapOpen) return;
     e.preventDefault();
@@ -276,7 +288,18 @@ async function main() {
   const street = buildStreet(osm, ground, roads, blocked);
   for (const m of street.meshes) scene.add(m);
 
-  await loadContent(scene, ground, content);
+  for (const mesh of [...roads.meshes, ...city.facMeshes, ...city.shpMeshes, city.tileMesh, city.plainMesh, city.roofMesh]) {
+    visibility.surface(mesh);
+  }
+  visibility.lanterns(city.eaveMesh, 0.16, 1, [0.85, 0.10, 0.07]);
+  visibility.lanterns(street.lanMesh, 0.27, 0.84, [0.86, 0.10, 0.08]);
+  for (const mesh of [
+    city.acMesh, city.balcMesh, city.railMesh, city.awnMesh, city.tankMesh, city.solarMesh, city.shedMesh,
+    roads.trunkMesh, roads.crownMesh, roads.poleMesh, roads.armMesh, roads.headMesh, roads.glowMesh,
+    street.bikeMesh, street.poleMesh,
+  ]) visibility.track(mesh);
+
+  const landmarks = makeLandmarks(scene, ground, content);
 
   // 郊野树: 避开建筑、路面与河道
   {
@@ -316,6 +339,8 @@ async function main() {
     });
     if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
     scene.add(trunks, crowns);
+    visibility.track(trunks, 256);
+    visibility.track(crowns, 256);
   }
 
   // 标签
@@ -382,6 +407,7 @@ async function main() {
       facade: 0.95, shop: 0.85, sign: 1.3, lamp: 2.4, pool: 0.55, lantern: 1.4, lpool: 0.38,
     },
   };
+  const nightMaps = [...city.facMats, ...city.shpMats, ...city.signMats].map(mat => [mat, mat.emissiveMap]);
   let modeName = 'dusk';
   function setMode(name) {
     if (!MODES[name]) name = 'dusk';
@@ -393,14 +419,23 @@ async function main() {
     sky.mat.uniforms.midColor.value.setHex(m.sky[1], THREE.LinearSRGBColorSpace);
     sky.mat.uniforms.botColor.value.setHex(m.sky[2], THREE.LinearSRGBColorSpace);
     scene.fog.color.set(m.fog[0]); scene.fog.density = m.fog[1];
+    for (const [mat, texture] of nightMaps) {
+      const next = name === 'day' ? null : texture;
+      if (mat.emissiveMap === next) continue;
+      if (!next) texture.dispose();
+      mat.emissiveMap = next;
+      mat.needsUpdate = true;
+    }
     for (const fm of city.facMats) fm.emissiveIntensity = m.facade;
     for (const sm of city.shpMats) sm.emissiveIntensity = m.shop;
     for (const sm of city.signMats) sm.emissiveIntensity = m.sign;
     roads.headMat.emissiveIntensity = m.lamp;
     roads.glowMat.opacity = m.pool;
+    roads.glowMat.visible = m.pool > 0;
     street.lanMat.emissiveIntensity = m.lantern;
     if (city.eaveMat) city.eaveMat.emissiveIntensity = m.lantern;
     street.poolMat.opacity = m.lpool;
+    street.poolMat.visible = m.lpool > 0;
     document.getElementById('modeName').textContent =
       name === 'day' ? '白天' : name === 'dusk' ? '黄昏' : '夜';
   }
@@ -603,6 +638,8 @@ async function main() {
       const k = Math.min(12, Math.max(1, camera.position.distanceTo(L.p) / 25));
       L.spr.scale.set(L.w * k, L.h * k, 1);
     }
+    const frustum = visibility.update(camera);
+    landmarks.update(camera.position, frustum);
     renderer.render(scene, camera);
     // 无头验收要能实时读到传送后的落点, 出生时那一份 stats 不够用(软渲染几 fps 时 16 帧要好几秒)
     poseStat[0] = Math.round(mode === 'walk' ? px : camera.position.x);
@@ -641,6 +678,7 @@ async function main() {
   });
   const poseStat = [0, 0, 0];
   window.__stats = {
+    stream: landmarks.stats,
     city: osm.buildings.length, roads: roads.stats, street: street.stats, eave: city.eaveMesh.count,
     spawn: [Math.round(px), Math.round(pz), +yawW.toFixed(3)], pose: poseStat,
   };

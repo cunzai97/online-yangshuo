@@ -24,6 +24,39 @@ V 切步行/飞行，1/2/3 切白天/黄昏/夜，HUD 实时显示当前街道�
 初始机位/模式可用 URL 参数覆盖：`?mode=day|dusk|night`、`?cam=x,z,高度,yaw,pitch`
 （米制局部坐标，原点在 110.45E/24.75N，x 向东，z 向北为负）。
 
+## 性能对比
+
+保持上面的静态服务运行，在仓库根目录用 Node.js 和 Playwright Chromium 跑真实页面。
+若环境没有 Playwright，可在仓库根目录执行 `npm install --no-save --package-lock=false playwright` 和 `npx playwright install chromium`。
+
+```bash
+# 改动前留一份基线。改动后在同一台机器、同一浏览器下再跑一次
+node tools/bench.cjs captures/before
+node tools/bench.cjs captures/after captures/before
+
+# 日常只看一个机位，或用现成数据重新生成报告
+CASE=street node tools/bench.cjs captures/next captures/before
+# 只检查牌坊加载、两次跨区卸载与回程
+CASE=route node tools/bench.cjs captures/return captures/before
+node tools/compare.cjs captures/before captures/after
+```
+
+默认测西街黄昏（`street`）、白天俯瞰（`aerial`）、西街夜景（`night`）和西街牌坊（`route`）。每个机位在 1280×720 下等场景和当前地标就绪并预热，
+再采 24 帧。用 `FRAMES` 改采样数。对比时两次设置要一致。输出目录里有逐帧 JSON 和 PNG，
+传入基线后还会生成 `report.html`，点击画面可切换前后截图。行人和步行视角有轻微动态变化。
+
+默认统计浏览器动画回调间隔。无硬件加速时两次都设 `SHOT_GL=swift`，每帧同步读回一个像素，
+计时包含等待渲染和读回的时间。完整截图在采样后保存。用三角形和绘制次数看提交量，用平均值和 P95 检查实际耗时与慢帧。
+同机空闲时复测更可靠，24 帧只适合快速比较。服务地址和 Chromium 路径可用 `BENCH_URL`、`CHROMIUM` 指定。
+
+首帧从页面导航开始计时，允许地标仍在加载。GLB 大小取资源的 `encodedBodySize`，命中缓存时也可能有值。
+`tools/gl-meter.cjs` 通过 WebGL2 分配和释放调用统计缓冲区及 RGBA8/sRGB8_ALPHA8 纹理（含 mip 层）。
+这是应用申请的存储量，不含浏览器、帧缓冲、驱动开销和 CPU 数据。未覆盖的分配格式会让测试报错。
+
+`route` 在同一页面从牌坊跳到远郊再返回，连续两次。每站记录驻留量、累计释放、地标状态、三角形和切换耗时。
+切换从改变相机位置算到待加载清零后再出一帧，至少包含两帧；模拟的是跨区突变。回程若地标未恢复、
+三角形数不一致或同机位驻留量比上次增加超过 64 KiB，脚本以非零状态退出。基线和新版应使用同一版测试脚本。
+
 ## 无头截图自检（不影响前台显示器）
 
 ```bash
@@ -34,13 +67,26 @@ node tools/shot.mjs <名字> '?mode=day|dusk|night[&cam=x,z,alt,yaw,pitch]' [等
 
 注意 tools/node_modules 是指向 ~/work/multica/node_modules 的软链（提供 playwright）。
 本机 `page.screenshot()` / CDP 截图对 WebGL 页面会超时，必须用 canvas.toDataURL；
-渲染器因此开了 `preserveDrawingBuffer: true`（对真机无副作用）。
+渲染器因此开了 `preserveDrawingBuffer: true`。
 
 ## 街景细节（全是程序化，无外部素材）
 
 代码按模块拆在 `web/js/`：`terrain.js`（DEM 网格 + 地面高程唯一真源）、`city.js`（建筑/屋顶/商铺/屋顶设备）、
 `roads.js`（路面/人行道/标线/树/路灯 + 路面查询）、`street.js`（灯笼/电线/行人/电动车/乡村电线杆）、
 `textures.js`（全部 canvas 贴图）、`util.js`（坐标/哈希/合几何）。
+
+`visibility.js` 按空间网格裁剪静态表面和实例，远处灯笼只保留灯体。新增静态批次时在 `main.js` 用
+`visibility.surface(mesh)` 注册独占几何体的三角网格，或用 `visibility.track(mesh)` 注册实例。
+两者都要求顶点或实例矩阵已在世界坐标系内。可见集合会改写绘制索引或实例前缀，碰撞和地图继续使用完整世界数据。
+动态行人独立更新。
+
+### 流式资源
+
+- 地形、OSM 和地标清单并行读取。地图、碰撞、程序化几何数据仍在 CPU 侧常驻。共享格点地形只重排索引。
+- 建筑和道路按视野向 GPU 上传所需网格，独占各自的材质贴图。每个材质的顶点缓冲预留 25% 余量，空间不足时压实或扩容，低于半满时缩容。连续两帧没有可见网格时释放缓冲和贴图。白天释放夜景发光贴图，切回时复用 CPU 画布。
+- `loader.js` 异步加载独立 GLB，最多同时处理两个，按距离排队。180 米内预取，2 公里内按视锥加载，退出范围放宽到 300 米和 2.5 公里。离开后取消下载或释放模型资源。地标失败会记录错误，退出范围再进入时重试。
+- 卸载时释放地标显存。CPU 只缓存最近一个无纹理、无骨骼、无实例或变形目标且几何数据不超过 8 MiB 的地标，回程可直接复用。
+- `window.__ready` 表示基础场景已出帧。检查 `window.__stats.stream` 的 `pending`、`active`、`loaded`、`reused`、`released`、`errors` 可确认地标加载、缓存命中、释放和失败情况。
 
 - 建筑立面：4 开间 × 4 层立面图集按米级 UV 平铺，图集格子类型与 3D  props（空调外机/阳台）共用，
   夜景亮窗用 emissiveMap；底层商铺按 ~6m 开间切分，带室内货架/ goods 和条纹雨棚；双坡瓦顶 / 平顶女儿墙 /
