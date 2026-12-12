@@ -27,11 +27,16 @@ export function prepareRoads(osm: import("./world.ts").World, ground: import("./
   const segs = [];
   const grid = new Map();
   const key = (cx, cz) => cx * 4096 + cz;
+  // 按铺装四边形的真实外接框登记: 斜接会把角点推到 1.67*omax 之外, 按半径登记会漏查
   const addSeg = (s) => {
     segs.push(s);
-    const m = s.omax + 1;
-    for (let cx = Math.floor((Math.min(s.x0, s.x1) - m) / CELL); cx <= Math.floor((Math.max(s.x0, s.x1) + m) / CELL); cx++) {
-      for (let cz = Math.floor((Math.min(s.z0, s.z1) - m) / CELL); cz <= Math.floor((Math.max(s.z0, s.z1) + m) / CELL); cz++) {
+    const o0 = s.offs[0], o1 = s.offs[s.offs.length - 1];
+    const x0 = Math.min(s.x0 + s.oxA * o0, s.x0 + s.oxA * o1, s.x1 + s.oxB * o0, s.x1 + s.oxB * o1);
+    const x1 = Math.max(s.x0 + s.oxA * o0, s.x0 + s.oxA * o1, s.x1 + s.oxB * o0, s.x1 + s.oxB * o1);
+    const z0 = Math.min(s.z0 + s.ozA * o0, s.z0 + s.ozA * o1, s.z1 + s.ozB * o0, s.z1 + s.ozB * o1);
+    const z1 = Math.max(s.z0 + s.ozA * o0, s.z0 + s.ozA * o1, s.z1 + s.ozB * o0, s.z1 + s.ozB * o1);
+    for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++) {
+      for (let cz = Math.floor(z0 / CELL); cz <= Math.floor(z1 / CELL); cz++) {
         const k = key(cx, cz);
         let l = grid.get(k);
         if (!l) grid.set(k, l = []);
@@ -276,20 +281,55 @@ export function prepareRoads(osm: import("./world.ts").World, ground: import("./
     }
   });
 
+  // 铺装四边形: p = P0 + t*D + o*M(t), M(t) 是两端斜接法向的线性过渡。
+  // 反解出 t∈[0,1] 的根, 路面查询与渲染网格逐点一致。
+  // 旧写法把 t 夹到 [0,1] 再按 omax 半径外延并取最大: 每段端点的高度会盖住下一段的坡面, 下坡就成了一级级台阶。
+  let hitO = 0;
+  const locate = (s, x, z) => {
+    const dx = s.x1 - s.x0, dz = s.z1 - s.z0;
+    const qx = x - s.x0, qz = z - s.z0;
+    const mx = s.oxB - s.oxA, mz = s.ozB - s.ozA;
+    // 落在某条横断面上的条件: cross(q - t*d, M0 + t*dm) = 0, 展开成 t 的二次式
+    const c0 = qx * s.ozA - qz * s.oxA;
+    const c1 = qx * mz - qz * mx - (dx * s.ozA - dz * s.oxA);
+    const c2 = dz * mx - dx * mz;
+    let t0 = -1, t1 = -1;
+    if (Math.abs(c2) < 1e-9) {
+      if (Math.abs(c1) > 1e-12) t0 = -c0 / c1;
+    } else {
+      const disc = c1 * c1 - 4 * c2 * c0;
+      if (disc < 0) return -1;
+      const r = Math.sqrt(disc);
+      t0 = (-c1 + r) / (2 * c2);
+      t1 = (-c1 - r) / (2 * c2);
+    }
+    let t = 0, o = 0, best = Infinity, found = false;
+    for (let i = 0; i < 2; i++) {
+      const tt = i ? t1 : t0;
+      if (tt < -1e-6 || tt > 1 + 1e-6) continue;
+      const ax = s.oxA + mx * tt, az = s.ozA + mz * tt;
+      const oo = ((qx - dx * tt) * ax + (qz - dz * tt) * az) / (ax * ax + az * az);
+      // 急弯处四边形自交会出现两个根, 取更靠近路中线的一支
+      if (Math.abs(oo) < best) { best = Math.abs(oo); t = tt; o = oo; found = true; }
+    }
+    if (!found) return -1;
+    hitO = o;
+    return t < 0 ? 0 : t > 1 ? 1 : t;
+  };
+
   // 路面查询: 玩家/行人踩在铺装上, 而不是踩进地形里
   const walkAt = (x, z) => {
     const l = grid.get(key(Math.floor(x / CELL), Math.floor(z / CELL)));
     if (!l) return -1e9;
     let best = -1e9;
     for (const s of l) {
-      const t = clamp(((x - s.x0) * (s.x1 - s.x0) + (z - s.z0) * (s.z1 - s.z0)) / s.len2, 0, 1);
-      const px = s.x0 + (s.x1 - s.x0) * t, pz = s.z0 + (s.z1 - s.z0) * t;
-      const ddx = x - px, ddz = z - pz;
-      if (ddx * ddx + ddz * ddz > s.omax * s.omax) continue;
-      const ao = ddx * s.nx + ddz * s.nz;
+      const t = locate(s, x, z);
+      if (t < 0) continue;
+      const o = hitO, oa = s.offs;
+      if (o < oa[0] - 1e-4 || o > oa[oa.length - 1] + 1e-4) continue;
       // 人行道面比查询面高一个路缘台阶(0.12), 否则行人脚陷进铺装里
-      let y = yAt(s, t, ao);
-      if ((s.swL || s.swR) && Math.abs(ao) > s.hw + 0.01) y += 0.12;
+      let y = yAt(s, t, o);
+      if ((s.swL || s.swR) && Math.abs(o) > s.hw + 0.01) y += 0.12;
       if (y > best) best = y;
     }
     return best;
@@ -301,9 +341,8 @@ export function prepareRoads(osm: import("./world.ts").World, ground: import("./
     if (!l) return false;
     for (const s of l) {
       if (s === self || s.ped) continue;
-      const t = clamp(((x - s.x0) * (s.x1 - s.x0) + (z - s.z0) * (s.z1 - s.z0)) / s.len2, 0, 1);
-      const ddx = x - (s.x0 + (s.x1 - s.x0) * t), ddz = z - (s.z0 + (s.z1 - s.z0) * t);
-      if (ddx * ddx + ddz * ddz < (s.hw + 0.3) * (s.hw + 0.3)) return true;
+      const t = locate(s, x, z);
+      if (t >= 0 && Math.abs(hitO) < s.hw + 0.3) return true;
     }
     return false;
   };
