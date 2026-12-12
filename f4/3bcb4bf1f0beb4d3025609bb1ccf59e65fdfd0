@@ -1,0 +1,271 @@
+web/js/street.ts
+  s_bebc17947f87c3::t_acaf1adc656561 241-288,423
+  s_bebc17947f87c3::t_fce748372eca9f 4,110,305,308,312-313,328,348,355-361,364
+  s_bebc17947f87c3::t_3994ab2e629bba 168,170,173-175,177-178,180,194-204,206-212,327
+  s_bebc17947f87c3::t_2a975c4dda9b68 116-122,136
+  s_f1e7fb568341af::t_56c0640c65bdf8 5-6,314-323,325-326,329-331,336-347,349-351,353-354,363,366,422
+  s_bebc17947f87c3::t_b49dde0a6b7e6d 179,205
+web/world/content.json
+  s_bebc17947f87c3::t_32a99e8656c996 2-4
+web/js/furnish.ts
+  s_bebc17947f87c3::t_aac3908680e411 2,8,149,151-152,154-155,176-179,245-246,248-272,392-407,449-450
+  s_bebc17947f87c3::t_015c4f7b178ea7 55-92,106-108,197,413,485-497,509
+  s_bebc17947f87c3::t_b555a3a250109c 4,505-506
+web/index.html
+  s_f1e7fb568341af::t_b2650e799dd861 51,116
+  s_bebc17947f87c3::t_6ee0e6e5902540 64,123
+  s_bebc17947f87c3::t_020abb2fa80440 12-15,32,39-41,43-45,55-63,65-83,112
+web/river.svg
+  s_bebc17947f87c3::t_9ac3a74c0c0eb2 1-25
+README.md
+  s_bebc17947f87c3::t_1e531241d2c554 62
+  s_bebc17947f87c3::t_2a975c4dda9b68 31-33,36
+  s_bebc17947f87c3::t_b950fef1ff805a 61,73-80,88,145,151-155,162-163,172,174,257-258
+  s_f1e7fb568341af::t_9aab75b2d7918b 37,89-90
+  s_f1e7fb568341af::t_375f4e42920411 38
+  s_bebc17947f87c3::t_f204988ba88428 40,44
+tools/bench.cjs
+  s_bebc17947f87c3::t_9673bf86d2d776 33
+tools/west-ride.cjs
+  s_f1e7fb568341af::t_c45f7ba9337ce6 3-19,21-119,123-132,134-139,142-145,147,149-159,161-165,167-171,173-176,178-179,182-184,186,188-201
+  s_f1e7fb568341af::t_999a7c2419c3d9 20,120-122,133,140-141,146,148,160,166,172,177,180-181,185,187
+  s_f1e7fb568341af::t_8cd561460bea85 1-2
+web/js/online.ts
+  s_f1e7fb568341af::t_e42a74dea594d9 4,89-95,277
+  s_bebc17947f87c3::t_6ee0e6e5902540 58,118,130,198
+  s_f1e7fb568341af::t_b2650e799dd861 233,235-237,249,253
+  s_bebc17947f87c3::t_d0eef2900ae3be 6
+pipeline/bake-roads.mjs
+  s_bebc17947f87c3::t_a2cd935e9c2cf6 12-17,76-78,80-83,85,87-88
+  s_bebc17947f87c3::t_2e2e402ab207f3 10-11,59,79,84,86
+web/js/pedestrians.ts
+  s_bebc17947f87c3::t_b49dde0a6b7e6d 34,74-76,97-98,100,153-154,157
+  s_bebc17947f87c3::t_952c63ab745c80 1-33,35-73,77-96,99,101-152,155-156,158-179
+tools/build-raft.mjs
+  s_bebc17947f87c3::t_fff87e68e12f70 1-44,46-50,52-120,125-148,155-163,166-188,197-198,200-229
+  s_bebc17947f87c3::t_72140a7f985258 164-165,189,192-196
+  s_bebc17947f87c3::t_c94c1f069cdd17 45,51,121-124,149-154,190-191,199
+web/js/vehicles.ts
+  s_f1e7fb568341af::t_e42a74dea594d9 3,12-18,27,84,87,89-90,96-97,113
+  s_f1e7fb568341af::t_e59aa858ae008e 48-51
+  s_f1e7fb568341af::t_02eddbf503ce34 5-6,21,33,52-68
+  s_bebc17947f87c3::t_af4d50c775d46e 130,143-144,151,153,157
+server/index.mjs
+  s_f1e7fb568341af::t_b2650e799dd861 51,53
+  s_bebc17947f87c3::t_464243db2f2cc5 49
+tools/scenery.cjs
+  s_bebc17947f87c3::t_67bc1d7a7a1b97 1-37,39-42,44-53,56-72
+  s_bebc17947f87c3::t_1e531241d2c554 38,43,54-55
+web/js/graphics.ts
+  s_bebc17947f87c3::t_e054b27e4cc221 51,62
+web/js/atmosphere.ts
+  s_bebc17947f87c3::t_1e531241d2c554 9-11,14-15,18,20,22-24,37,62-63,117,148-150
+  s_bebc17947f87c3::t_fb4b9095084fdf 118,128,145-147,151-153
+  s_bebc17947f87c3::t_b648c6db7078a1 26-29,105,126,133,136-137
+  s_bebc17947f87c3::t_d56c89701ee601 1-8,12-13,16-17,19,21,25,30-36,38-61,64-104,106-116,119-125,127,129-132,134-135,138-144,154-172
+tools/online.cjs
+  s_bebc17947f87c3::t_af4d50c775d46e 78
+web/js/controls.ts
+  s_bebc17947f87c3::t_af4d50c775d46e 6-7,24-25,33,39,42-43,51,77-82,96-104,110
+  s_f1e7fb568341af::t_b2650e799dd861 11,73-74
+  s_bebc17947f87c3::t_8fcce3be7b9a71 28-30,34,49
+web/js/roads.ts
+  s_f1e7fb568341af::t_103936ebd5c130 64,220-222,225-228,230-231,347,363,368
+  s_bebc17947f87c3::t_6ee0e6e5902540 27-28,115
+  s_bebc17947f87c3::t_487ba62d200d7e 155,157,172-173
+  s_f1e7fb568341af::t_d6f624398ac482 65-66,96,100,103,156,217,229,235,240-241,243,246,276
+  s_bebc17947f87c3::t_c40796591ac3b6 77,116-127,214,348-356,362,364-367
+  s_bebc17947f87c3::t_eee5a021196508 82,134-135
+  s_bebc17947f87c3::t_669c50707cb1ac 5,404-405
+  s_bebc17947f87c3::t_b555a3a250109c 3-4,462
+web/js/physics.ts
+  s_f1e7fb568341af::t_e42a74dea594d9 3-11
+web/js/shopShell.ts
+  s_bebc17947f87c3::t_b555a3a250109c 4,97-98,166,341-342
+  s_bebc17947f87c3::t_669c50707cb1ac 316-317
+  s_bebc17947f87c3::t_1a7d4a9aeaed7e 5,222-230,251
+  s_bebc17947f87c3::t_4fce69b03adcd2 140-144,191-204,235-250,318-321
+web/js/post.ts
+  s_bebc17947f87c3::t_e054b27e4cc221 2,7,15
+  s_bebc17947f87c3::t_b648c6db7078a1 1,16-17
+web/js/water.ts
+  s_bebc17947f87c3::t_32a99e8656c996 7,16,25,54-62
+  s_bebc17947f87c3::t_b648c6db7078a1 40,43,48,63
+  s_bebc17947f87c3::t_865c14ae6ca309 1-6,8-15,17-24,26-39,41-42,44-47,49-53,64-94
+web/js/finishes.ts
+  s_bebc17947f87c3::t_e712cbbba68024 1-62,64-112
+  s_bebc17947f87c3::t_b555a3a250109c 63
+web/js/textures.ts
+  s_bebc17947f87c3::t_b555a3a250109c 18,203
+web/js/tiles.ts
+  s_bebc17947f87c3::t_e054b27e4cc221 86
+web/js/outfits.ts
+  s_bebc17947f87c3::t_b49dde0a6b7e6d 36,53,55-56,63-72,74-76
+tools/tour.cjs
+  s_f1e7fb568341af::t_15421fe4c29a2d 108-116
+  s_bebc17947f87c3::t_2a975c4dda9b68 44-50,53,55,67
+web/js/vehicleView.ts
+  s_bebc17947f87c3::t_e054b27e4cc221 141
+  s_f1e7fb568341af::t_02eddbf503ce34 168,177,193-200
+  s_f1e7fb568341af::t_e59aa858ae008e 3,9
+web/js/shops.ts
+  s_bebc17947f87c3::t_b648c6db7078a1 181
+  s_bebc17947f87c3::t_e054b27e4cc221 45-46,57,197-199
+web/js/world.ts
+  s_bebc17947f87c3::t_32a99e8656c996 18
+tools/gl-meter.cjs
+  s_bebc17947f87c3::t_9673bf86d2d776 5,60-70
+  s_bebc17947f87c3::t_32a99e8656c996 42
+web/main.ts
+  s_bebc17947f87c3::t_af4d50c775d46e 63,318-319,539,541-545,552,560-561,723,745
+  s_bebc17947f87c3::t_0b611433715889 15-16
+  s_bebc17947f87c3::t_8fcce3be7b9a71 292
+  s_f1e7fb568341af::t_b2650e799dd861 391,453-454,469-472,618,675
+  s_bebc17947f87c3::t_32a99e8656c996 222,271,725
+  s_bebc17947f87c3::t_1e531241d2c554 79-80,715
+  s_bebc17947f87c3::t_b648c6db7078a1 193,220,276-277,286
+  s_f1e7fb568341af::t_56c0640c65bdf8 355-357,716
+  s_bebc17947f87c3::t_acaf1adc656561 717
+  s_bebc17947f87c3::t_e054b27e4cc221 5-6,81-82,88,112-113,185,196-203,270,272,281-282,287,298,708-709,720
+  s_bebc17947f87c3::t_abeb3d04090ac5 224
+  s_bebc17947f87c3::t_36bb4163d08d59 62,366
+web/ui.css
+  s_bebc17947f87c3::t_1e531241d2c554 194-195
+  s_bebc17947f87c3::t_8fcce3be7b9a71 16,135,141-142
+  s_bebc17947f87c3::t_873bce52db2dac 171
+  s_bebc17947f87c3::t_e495cc0736483e 17-22,24-26,28,30,41-59,61-74,76-83,96-98,129-134,136-137,140,143,172,176,192-193
+  s_f1e7fb568341af::t_15421fe4c29a2d 34
+  s_bebc17947f87c3::t_6ee0e6e5902540 60,75
+  s_bebc17947f87c3::t_b5e35e743c858f 147-150
+web/js/xijie.ts
+  s_bebc17947f87c3::t_b555a3a250109c 2-3,15,181
+  s_bebc17947f87c3::t_4fce69b03adcd2 33-46,58,97,99-109
+  s_bebc17947f87c3::t_2a975c4dda9b68 145-148
+web/js/city.ts
+  s_bebc17947f87c3::t_b555a3a250109c 3,7,334-335,344,352
+  s_bebc17947f87c3::t_4fce69b03adcd2 342,345
+web/js/innCat.ts
+  s_bebc17947f87c3::t_42d6158fb7ef04 21,26
+  s_bebc17947f87c3::t_51427ad9142d1d 28,35-36,44,52-60,67-68,71-72,74
+  s_bebc17947f87c3::t_1a7d4a9aeaed7e 1-20,22-25,27,29-34,37-43,45-51,61-66,69-70,73,75-85
+web/js/ride.ts
+  s_f1e7fb568341af::t_ee75831f22ef2a 14,18,20-22,24-34,37,39,56
+  s_f1e7fb568341af::t_02eddbf503ce34 62-63,77
+  s_f1e7fb568341af::t_e59aa858ae008e 47,52-54,59,66-67,69-76
+web/js/shopfront.ts
+  s_bebc17947f87c3::t_b555a3a250109c 159-167,169
+  s_bebc17947f87c3::t_4fce69b03adcd2 1,168
+web/js/terrain.ts
+  s_bebc17947f87c3::t_abeb3d04090ac5 68,100,108
+  s_bebc17947f87c3::t_fb481df990ec20 66-67,85-95,97,101-104,106-107,110-112
+  s_bebc17947f87c3::t_cfdf91e96ffe8d 96,98-99,105,109
+web/js/loader.ts
+  s_bebc17947f87c3::t_32a99e8656c996 4,59,61,63-73,87-92,94-97,115,117,123,129-131,143-152,161
+tools/driving.mjs
+  s_f1e7fb568341af::t_9d35599eb3ac1d 3-5,12-14,20-23,26-28,33,37,42-46,50,61-70
+  s_f1e7fb568341af::t_0ddbc56695a4f9 1-2,6-11,15-19,24-25,29-32,34-36,38-41,47-49,51-60
+tools/street.mjs
+  s_f1e7fb568341af::t_9aab75b2d7918b 53,55-60,68-73
+  s_f1e7fb568341af::t_26d64c5a217eef 54,61-67
+  s_bebc17947f87c3::t_8fcce3be7b9a71 1-52
+web/js/vegetation.ts
+  s_bebc17947f87c3::t_cfdf91e96ffe8d 131-132,136,138,146-151,159-161,165,167,171,173,177-179,191,198,201,203-207,212-217,219-223
+  s_bebc17947f87c3::t_3e78927c39a5fb 27,31,33,39,44,46-51,56,89-90,96
+  s_bebc17947f87c3::t_e3ac52da1a1c07 1,4-26,152,154-158,162-164,168-170,174-175,180-190,192-197,199,218,225
+  s_bebc17947f87c3::t_abeb3d04090ac5 137,140-141,144-145,153,166,172,176,200,202,209-211
+  s_bebc17947f87c3::t_2ce29a7ad7a736 133-135,139,142-143,208
+  s_bebc17947f87c3::t_d8f14f9fd3f698 2-3,28-30,32,34-38,40-43,45,52-55,57-88,91-95,97-130,224
+web/js/visibility.ts
+  s_bebc17947f87c3::t_b648c6db7078a1 35,96-99,229
+  s_bebc17947f87c3::t_e054b27e4cc221 30,232,236
+  s_bebc17947f87c3::t_1e531241d2c554 31,233-235
+  s_bebc17947f87c3::t_c1a62e2beda893 95
+web/js/player.ts
+  s_f1e7fb568341af::t_02eddbf503ce34 179
+  s_bebc17947f87c3::t_b648c6db7078a1 13
+  s_f1e7fb568341af::t_ee75831f22ef2a 72,136,153-157
+  s_f1e7fb568341af::t_e59aa858ae008e 5,110,112,140,158,180,209,214
+  s_bebc17947f87c3::t_c1a62e2beda893 14-21
+  s_bebc17947f87c3::t_e054b27e4cc221 26
+  s_f1e7fb568341af::t_1281378249bd04 159
+  s_bebc17947f87c3::t_4c5777092901f0 134,160-162,170
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f43bcb4bf1f0beb4d3025609bb1ccf59e65fdfd0",
+  "prompts": {},
+  "sessions": {
+    "s_bebc17947f87c3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a269a9-960a-78f1-92bc-8ff43f7703e6",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_f1e7fb568341af": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a269af-4f05-7591-89a0-30eb49fd68a4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_015c4f7b178ea7": 3,
+    "t_02eddbf503ce34": 6,
+    "t_0b611433715889": 3,
+    "t_0ddbc56695a4f9": 3,
+    "t_103936ebd5c130": 3,
+    "t_1a7d4a9aeaed7e": 3,
+    "t_1e531241d2c554": 3,
+    "t_26d64c5a217eef": 3,
+    "t_2ce29a7ad7a736": 3,
+    "t_2f024b367dedba": 3,
+    "t_32a99e8656c996": 3,
+    "t_3994ab2e629bba": 3,
+    "t_3e78927c39a5fb": 3,
+    "t_42d6158fb7ef04": 3,
+    "t_4fce69b03adcd2": 3,
+    "t_51427ad9142d1d": 3,
+    "t_56c0640c65bdf8": 3,
+    "t_669c50707cb1ac": 3,
+    "t_67bc1d7a7a1b97": 3,
+    "t_72140a7f985258": 3,
+    "t_865c14ae6ca309": 3,
+    "t_873bce52db2dac": 3,
+    "t_8cd561460bea85": 6,
+    "t_8fcce3be7b9a71": 1,
+    "t_952c63ab745c80": 3,
+    "t_9673bf86d2d776": 3,
+    "t_999a7c2419c3d9": 6,
+    "t_9aab75b2d7918b": 3,
+    "t_9d35599eb3ac1d": 6,
+    "t_aac3908680e411": 3,
+    "t_abeb3d04090ac5": 3,
+    "t_abfa7a546b014b": 3,
+    "t_acaf1adc656561": 3,
+    "t_b49dde0a6b7e6d": 3,
+    "t_b555a3a250109c": 3,
+    "t_b648c6db7078a1": 3,
+    "t_b950fef1ff805a": 3,
+    "t_c1a62e2beda893": 3,
+    "t_c45f7ba9337ce6": 6,
+    "t_c94c1f069cdd17": 3,
+    "t_cfdf91e96ffe8d": 3,
+    "t_d56c89701ee601": 3,
+    "t_d6f624398ac482": 3,
+    "t_d8f14f9fd3f698": 3,
+    "t_e054b27e4cc221": 3,
+    "t_e3ac52da1a1c07": 3,
+    "t_e42a74dea594d9": 3,
+    "t_e712cbbba68024": 3,
+    "t_ee75831f22ef2a": 3,
+    "t_fb481df990ec20": 3,
+    "t_fb4b9095084fdf": 3,
+    "t_fce748372eca9f": 3,
+    "t_fff87e68e12f70": 3
+  }
+}
