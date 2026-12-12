@@ -13,6 +13,8 @@ import { bindControls } from './js/controls.ts';
 import { hash, lerp } from './js/util.ts';
 import { makeGround, buildTerrain } from './js/terrain.ts';
 import { buildCity } from './js/city.ts';
+import { shopSites } from './js/shopSites.ts';
+import { makeShops } from './js/shops.ts';
 import { buildRoads } from './js/roads.ts';
 import { buildStreet } from './js/street.ts';
 import { buildXijie } from './js/xijie.ts';
@@ -77,7 +79,8 @@ async function main() {
   const closeMap = document.getElementById('closeMap');
   const profilePanel = document.querySelector<HTMLDialogElement>('#profile')!;
   const helpPanel = document.querySelector<HTMLDialogElement>('#helpPanel')!;
-  const inPanel = () => profilePanel.open || helpPanel.open;
+  const directory = document.querySelector<HTMLDialogElement>('#directory');
+  const inPanel = () => profilePanel.open || helpPanel.open || directory.open;
   const { terrain: t, osm, content, worker, manifest } = await openWorld();
   lock.textContent = '正在搭建西街…';
   const ground = makeGround(t);
@@ -177,9 +180,11 @@ async function main() {
     if (!mapOpen) return;
     const p = mapPoint(worldMap, e.clientX, e.clientY);
     if (!p) return;
-    const hit = nearestPlace(worldMap, p.x, p.z, (x, z) => blocked(x, z, R_BODY));
+    const hit = nearestPlace(worldMap, p.x, p.z, (x, z) => insideBuilding(x,z,R_BODY) || blocked(x,z,R_BODY));
     if (!hit) return;
     if (!park(false)) return;
+    stand();
+    rooms.reset();
     const name = streetAt(hit.x, hit.z) || hit.name || '无名路';
     worldMap.note = '已传送: ' + name;
     poseStat[0] = Math.round(hit.x); poseStat[1] = Math.round(hit.z);
@@ -192,7 +197,8 @@ async function main() {
     }
     hudStreet.textContent = name;
   });
-  const city = buildCity(osm, ground);
+  const sites = shopSites(osm.buildings);
+  const city = buildCity(osm, ground, sites);
   for (const m of [...city.facMeshes, ...city.shpMeshes, ...city.signMeshes]) scene.add(m);
   scene.add(city.roofMesh, city.tileMesh, city.plainMesh, city.acMesh, city.balcMesh, city.railMesh,
     city.awnMesh, city.tankMesh, city.solarMesh, city.shedMesh, city.eaveMesh);
@@ -211,9 +217,11 @@ async function main() {
   }
   const R_BODY = 0.38;
   lock.textContent = '正在准备漫游…';
-  const physics = await makePhysics(osm.buildings, west.obstacles, roads.surfaceAt, R_BODY);
+  const walls = osm.buildings.flatMap(b=>sites.find(s=>s.building===b)?.walls ?? [b]);
+  const physics = await makePhysics(walls,west.obstacles,roads.surfaceAt,R_BODY);
+  const {blocked:insideWall} = makeCollision(walls);
   const { blocked: insideFurniture } = makeCollision(west.obstacles);
-  const blocked = (x, z, r) => insideBuilding(x, z, r) || insideFurniture(x, z, r);
+  const blocked = (x, z, r) => insideWall(x, z, r) || insideFurniture(x, z, r);
 
   for (const mesh of [...roads.meshes, ...city.facMeshes, ...city.shpMeshes, city.tileMesh, city.plainMesh, city.roofMesh]) {
     visibility.surface(mesh);
@@ -307,6 +315,12 @@ async function main() {
     }
   }
 
+  const outside = new THREE.Group();
+  const labels = new THREE.Group();
+  for (const obj of [...scene.children]) (obj instanceof THREE.Sprite ? labels : outside).add(obj);
+  outside.add(labels);
+  scene.add(outside);
+  const rooms = makeShops(sites,scene,roads.surfaceAt,city.westMats);
   // ================= 光照与天象 =================
   const hemi = new THREE.HemisphereLight(0xd8e8f5, 0x77775c, 0.9);
   scene.add(hemi);
@@ -402,12 +416,19 @@ async function main() {
   function move(x:number,z:number,dx:number,dz:number) {
     const result = physics.move(x,z,dx,dz);
     if (fleet.obstructed(x,z,result.x,result.z)) return {x,z,hit:true};
+    if (rooms.blocked(result.x,result.z,!!fleet.mounted)) {
+      // 沿家具和楼梯边缘滑动，保留 Rapier 已经裁过的位移。
+      if (!rooms.blocked(result.x,z,!!fleet.mounted)) return {x:result.x,z,hit:true};
+      if (!rooms.blocked(x,result.z,!!fleet.mounted)) return {x,z:result.z,hit:true};
+      return {x,z,hit:true};
+    }
     return result;
   }
   const hints = vehicleHints(fleet,roads.surfaceAt);
-  const online = makeOnline(scene,roads.surfaceAt,setMode,fleet,rideChanged,notify);
+  const online = makeOnline(scene,(x,z)=>rooms.surface(x,z,true),setMode,fleet,rideChanged,notify,rooms.light,stand);
   let profile = readProfile();
-  const player = makePlayer(scene, roads.surfaceAt, blocked, params.get('view') === 'third', profile.outfit);
+  const player = makePlayer(scene,rooms.surface,(x,z,r)=>blocked(x,z,r)||rooms.blocked(x,z,false,true),
+    params.get('view') === 'third',profile.outfit);
   const drive = makeDrive();
   let mouseTurn = 0;
   let frame = 0, speedCur = 0, walkPhase = 0, last = performance.now();
@@ -435,6 +456,70 @@ async function main() {
     mouseTurn = speedCur = 0;
     kmh.textContent = '0';
   }
+  let seatOrigin:{x:number,z:number,yaw:number,pitch:number}|null = null;
+  let seatYaw = 0;
+  function stand() {
+    if (!seatOrigin) return;
+    px=seatOrigin.x; pz=seatOrigin.z; yawW=seatOrigin.yaw; pitchW=seatOrigin.pitch;
+    seatOrigin=null;
+    player.setSeated(false);
+  }
+  function sit() {
+    if (seatOrigin) { stand(); return; }
+    const s = rooms.active;
+    if (!s?.furniture || !rooms.stats.seat || !onGround) { notify('靠近店里的座椅再坐下'); return; }
+    const seat = s.furniture.seat;
+    for (const code of ['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowLeft','ArrowDown','ArrowRight']) keys[code]=false;
+    seatOrigin = {x:px,z:pz,yaw:yawW,pitch:pitchW};
+    [px,pz] = s.at(seat.x,seat.z);
+    seatYaw = s.yaw+seat.yaw;
+    yawW = seatYaw - (player.state.third ? .82 : .33);
+    pitchW = player.state.third ? -.25 : -.22;
+    resetMotion();
+    player.setSeated(true);
+  }
+  function visit(slug:string) {
+    const shop = rooms.shops.find(s=>s.slug===slug);
+    if (!shop || !park(false)) return;
+    if (mode==='fly') {
+      mode='walk'; player.hide(); eyeH=EYE_STAND;
+    }
+    stand(); rooms.reset(); resetMotion();
+    [px,pz] = shop.at(0,4);
+    yawW = viewYaw = shop.yaw;
+    pitchW = viewPitch = -.045;
+    vy=jumpOff=landDip=0; onGround=true;
+    py = roads.surfaceAt(px,pz)+EYE_STAND;
+    updateHud();
+  }
+  const list = document.getElementById('destinations');
+  for (const s of rooms.shops) {
+    const button=document.createElement('button');
+    button.dataset.shop=s.slug;
+    button.textContent=s.name;
+    button.onclick=()=>{directory.close(); visit(s.slug);};
+    list.appendChild(button);
+  }
+  const roomBar=document.getElementById('shopTools');
+  const sitButton=roomBar.querySelector<HTMLButtonElement>('[data-key="KeyE"]');
+  const lightButton=roomBar.querySelector<HTMLButtonElement>('[data-key="KeyR"]');
+  function updateShopHud() {
+    const s = rooms.active;
+    roomBar.hidden = !s;
+    document.getElementById('guide').style.visibility = s ? 'hidden' : '';
+    if (s) {
+      const name = s.name+(s.id===3 ? rooms.upstairs ? ' · 二楼' : ' · 一楼' : '');
+      if (hudStreet.textContent!==name) hudStreet.textContent=name;
+      sitButton.disabled=!rooms.stats.seat && !seatOrigin;
+      sitButton.hidden=rooms.upstairs || rooms.stats.height>0;
+      const action = seatOrigin ? '起身' : rooms.stats.seat ? '坐下' : '靠近椅子';
+      const sitLabel=sitButton.querySelector('span');
+      if (sitLabel.textContent!==action) sitLabel.textContent=action;
+      const light=s.light?'关灯':'开灯';
+      const label=lightButton.querySelector('span');
+      if (label.textContent!==light) label.textContent=light;
+    }
+  }
   function rideChanged(car:Vehicle|null) {
     resetMotion();
     if (car) {
@@ -461,6 +546,7 @@ async function main() {
     return true;
   }
   function interact() {
+    if (rooms.active) { notify('请到店外找车'); return; }
     if (mode !== 'walk') { notify('先按 V 落地再骑车'); return; }
     if (fleet.mounted) { park(true); return; }
     if (!onGround) { notify('双脚落地后再上车'); return; }
@@ -487,6 +573,7 @@ async function main() {
     if (e !== undefined && !Number.isNaN(e)) flyPitch = e;
     camera.position.set(a, groundY(a, b) + (c2 || 130), b);
   }
+  if (params.get('shop') && !params.get('cam')) visit(params.get('shop'));
   if (params.get('zoom')) mapZoom = clampZoom(Number(params.get('zoom')));
 
   function look(x:number,y:number) {
@@ -509,6 +596,9 @@ async function main() {
     }
     if (online.waiting && code !== 'KeyL') { keys[code] = false; return; }
     switch (code) {
+      case 'KeyJ': release(); directory.showModal(); return;
+      case 'KeyE': if (rooms.active) sit(); return;
+      case 'KeyR': if (rooms.active) online.roomLight(rooms.active.id,!rooms.active.light); return;
       case 'KeyI': release(); editProfile(profile); return;
       case 'KeyH': release(); helpPanel.showModal(); return;
       case 'KeyL': if (park(true)) online.toggle(); return;
@@ -532,6 +622,7 @@ async function main() {
   function toggleMode() {
     resetMotion();
     if (mode === 'walk') {
+      if (rooms.active) { notify('请先走出店铺再起飞'); return; }
       if (!park(true)) return;
       mode = 'fly';
       player.hide();
@@ -541,9 +632,19 @@ async function main() {
       vy = 0; jumpOff = 0; onGround = true; landDip = 0;
       fovCur = 68; camera.fov = 68; camera.updateProjectionMatrix();
     } else {
+      if (insideBuilding(camera.position.x,camera.position.z,R_BODY) || blocked(camera.position.x,camera.position.z,R_BODY)) {
+        notify('下方有建筑或外摆，移到街道上方再落地');
+        return;
+      }
+      const pitch = -.1;
+      const yaw = player.prepareLanding(camera.position.x,camera.position.z,startYaw,pitch);
+      if (yaw === null) {
+        notify('这里放不下第三人称镜头，请移到开阔处再落地');
+        return;
+      }
       mode = 'walk';
       px = camera.position.x; pz = camera.position.z;
-      yawW = startYaw; pitchW = -0.1;
+      yawW = yaw; pitchW = pitch;
       viewYaw = yawW; viewPitch = pitchW;
       eyeH = EYE_STAND; vy = 0; jumpOff = 0; onGround = true;
       py = roads.surfaceAt(px, pz) + EYE_STAND;
@@ -561,7 +662,8 @@ async function main() {
 
     if (mode === 'walk') {
       const riding = fleet.mounted;
-      const crouch = !riding && !!(keys.ControlLeft || keys.KeyC);
+      if (seatOrigin && (keys.KeyW||keys.KeyS||keys.KeyA||keys.KeyD||keys.ArrowLeft||keys.ArrowRight||keys.ArrowUp||keys.ArrowDown)) stand();
+      const crouch = !seatOrigin && !riding && !!(keys.ControlLeft || keys.KeyC);
       const lastX = px, lastZ = pz;
       const rx = Math.cos(yawW), rz = -Math.sin(yawW);
       if (riding) {
@@ -572,7 +674,7 @@ async function main() {
         speedCur = Math.abs(step.speed);
         const speed = String(Math.round(speedCur*3.6));
         if (kmh.textContent !== speed) kmh.textContent = speed;
-      } else if (!online.waiting) {
+      } else if (!online.waiting && !seatOrigin) {
         const run = !!(keys.ShiftLeft || keys.ShiftRight);
         const forward = +!!(keys.KeyW || keys.ArrowUp) - +!!(keys.KeyS || keys.ArrowDown);
         const side = +!!(keys.KeyD || keys.ArrowRight) - +!!(keys.KeyA || keys.ArrowLeft);
@@ -586,7 +688,16 @@ async function main() {
           if (next.hit) speedCur *= 1 - Math.min(0.6,7*dt);
           walkPhase += ml * step * 2.4;
         }
-        if (keys.Space && onGround && !crouch) { vy = JUMP_V; onGround = false; }
+        if (keys.Space && onGround && !crouch && !rooms.active) { vy = JUMP_V; onGround = false; }
+      }
+      const previous = rooms.active;
+      rooms.sync(px,pz,true);
+      if (previous!==rooms.active || player.state.indoor!==!!rooms.active) {
+        player.setIndoor(!!rooms.active);
+        camera.near=rooms.active ? .09 : .4;
+        camera.updateProjectionMatrix();
+        if (!rooms.active) hudStreet.textContent=streetAt(px,pz)||'西街';
+        if (rooms.active?.id===3) notify('花间客栈 · 左侧楼梯通往二楼客房');
       }
       const moving = !riding && (px !== lastX || pz !== lastZ);
       if (!onGround) {
@@ -598,12 +709,12 @@ async function main() {
           vy = 0;
         }
       }
-      eyeH = lerp(eyeH, crouch ? EYE_CROUCH : EYE_STAND, 1 - Math.exp(-12 * dt));
+      eyeH = lerp(eyeH, seatOrigin ? 1.31 : crouch ? EYE_CROUCH : EYE_STAND, 1 - Math.exp(-12 * dt));
       landDip = lerp(landDip, 0, 1 - Math.exp(-9 * dt));
       const sf = Math.min(1, speedCur / SPD_WALK);
       const bob = moving && onGround ? Math.abs(Math.sin(walkPhase)) * 0.05 * sf : 0;
       const sway = moving && onGround ? Math.sin(walkPhase) * 0.012 * sf : 0;
-      const gy = roads.surfaceAt(px, pz) + eyeH + jumpOff + bob - landDip;
+      const gy = rooms.surface(px,pz) + eyeH + jumpOff + bob - landDip;
       py = onGround ? lerp(py, gy, 1 - Math.exp(-14 * dt)) : gy;
       camera.position.set(px + rx * sway, py, pz + rz * sway);
       viewYaw += wrapA(yawW - viewYaw) * (1 - Math.exp(-16 * dt));
@@ -615,7 +726,7 @@ async function main() {
         viewPitch + Math.sin(walkPhase * 2) * (riding ? 0 : 0.006) + Math.sin(bt * 1.5) * 0.0022 * idle,
         viewYaw + Math.sin(bt * 1.05) * 0.0016 * idle,
         sway * 0.5);
-      player.update(camera, dt, bt, px, pz, viewYaw, viewPitch, px-lastX, pz-lastZ, jumpOff, vy, crouch, landDip, yawW, riding?.pedal);
+      player.update(camera, dt, bt, px, pz, viewYaw, viewPitch, px-lastX, pz-lastZ, jumpOff, vy, crouch, landDip, seatOrigin ? seatYaw : yawW, riding?.pedal);
       const fovT = 68 + 6 * Math.min(1, Math.max(0, (speedCur - SPD_WALK) / (SPD_RUN - SPD_WALK))) - (crouch ? 2 : 0);
       fovCur = lerp(fovCur, fovT, 1 - Math.exp(-5 * dt));
       if (Math.abs(camera.fov - fovCur) > 0.01) { camera.fov = fovCur; camera.updateProjectionMatrix(); }
@@ -635,7 +746,9 @@ async function main() {
       camera.rotation.set(flyPitch, startYaw, 0);
     }
 
-    online.update(px,roads.surfaceAt(px,pz)+jumpOff,pz,fleet.mounted ? yawW : viewYaw,mode === 'walk',dt);
+    if (mode==='fly') rooms.sync(px,pz,false);
+    online.update(px,rooms.surface(px,pz)+jumpOff,pz,seatOrigin ? seatYaw : fleet.mounted ? yawW : viewYaw,
+      mode==='walk',dt,!!seatOrigin);
     // 弹窗仅在换装和旋转时单独画人物，保留最后一帧街景和房间的实时同步。
     if (inPanel() && frame >= 3) {
       graphics.pause();
@@ -644,7 +757,7 @@ async function main() {
     }
     street.update(dt);
 
-    if ((frame++ & 15) === 0) {
+    if ((frame++ & 15) === 0 && !rooms.active) {
       const s = streetAt(mode === 'walk' ? px : camera.position.x, mode === 'walk' ? pz : camera.position.z);
       hudStreet.textContent = s || '郊野';
     }
@@ -655,8 +768,12 @@ async function main() {
       L.spr.scale.set(L.w * k, L.h * k, 1);
     }
     const frustum = visibility.update(camera);
+    rooms.update(camera,frustum,dt,modeName,px,pz,mode==='walk' && !fleet.mounted,online.atDoor);
+    outside.visible=rooms.stats.outside;
+    labels.visible=!rooms.active;
+    updateShopHud();
     fleet.scan(px,pz);
-    hints.update(camera,mode === 'walk',online.waiting);
+    hints.update(camera,mode === 'walk' && !rooms.active,online.waiting);
     vehicles.update(fleet.all,camera,player.state.visible ? null : fleet.mounted?.id ?? null,frustum);
     landmarks.update(camera.position, frustum);
     tiles.update(camera.position);
@@ -705,7 +822,7 @@ async function main() {
   });
   const poseStat = [0, 0, 0];
   window.__stats = {
-    player: player.state, vehicles: fleet.stats,
+    player: player.state, vehicles: fleet.stats, shops:rooms.stats,
     stream: landmarks.stats, tiles: tiles.stats, graphics: graphics.stats, physics: physics.stats, online: online.stats,
     west: { fronts: city.fronts.length, props: west.obstacles.length },
     city: osm.buildings.length, roads: roads.stats, street: street.stats, eave: city.eaveMesh.count,

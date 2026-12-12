@@ -11,7 +11,8 @@
     "start": "node server/index.mjs",
     "bench": "node tools/bench.cjs",
     "test:online": "node tools/online.cjs",
-    "test:tour": "node tools/tour.cjs"
+    "test:tour": "node tools/tour.cjs",
+    "test:shops": "node tools/shops.cjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.21.0",

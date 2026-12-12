@@ -23,7 +23,7 @@ function wallQuad(bag, ax, az, bx, bz, y0, y1, ua, ub, v0, v1, nx, nz, c0, c1, f
   else { put(A, uvA, c0); put(C, uvC, c1); put(B, uvB, c0); put(A, uvA, c0); put(D, uvD, c1); put(C, uvC, c1); }
 }
 
-export function buildCity(osm: import("./world.ts").World, ground: import("./world.ts").Ground) {
+export function buildCity(osm: import("./world.ts").World, ground: import("./world.ts").Ground, shops:import('./shopSites.ts').Site[]) {
   const { groundY } = ground;
   const atlases = Array.from({ length: FAC_STYLES }, (_, i) => facadeAtlas(i));
   const fac = Array.from({ length: FAC_STYLES }, () => ({ pos: [], uv: [], nor: [], col: [] }));
@@ -70,6 +70,7 @@ export function buildCity(osm: import("./world.ts").World, ground: import("./wor
 
   for (let bi = 0; bi < osm.buildings.length; bi++) {
     const b = osm.buildings[bi];
+    const site = shops.find(s=>s.building===b);
     const poly = b.p, n = poly.length;
     if (n < 3) continue;
     let cx0 = 0, cz0 = 0;
@@ -131,6 +132,14 @@ export function buildCity(osm: import("./world.ts").World, ground: import("./wor
       const ua = mir ? u1 : u0, ub = mir ? u0 : u1;
       edges.push({ ax, az, bx, bz, len, nx, nz, front, mir, u0, u1, ua, ub, dist });
 
+      // 可进店铺只替换临街首层，客栈连同二层阳台开门。其余三面与屋顶沿用原建筑。
+      if (site && i===0) {
+        site.lintel = fy;
+        const cut = site.id===3 ? FLOORH : 0;
+        if (top>fy+cut) wallQuad(fac[style],ax,az,bx,bz,fy+cut,top,ua/BAYS,ub/BAYS,cut/FLOORH/FLOORS,vT/FLOORS,nx,nz,tint*.74,tint,front,wallTint);
+        dist += len;
+        continue;
+      }
       // 立面(商铺带以上): 图集是 BAYS×FLOORS 格, uv 每格对应一个开间/一层, 故整体除格数
       wallQuad(fac[style], ax, az, bx, bz, fy, top, ua / BAYS, ub / BAYS, 0, vT / FLOORS, nx, nz, tint * 0.74, tint, front, wallTint);
       // 勒脚: 墙脚低于地面的部分
@@ -411,6 +420,6 @@ export function buildCity(osm: import("./world.ts").World, ground: import("./wor
     eaveMesh, eaveMat, fronts,
     facMeshes, shpMeshes, roofMesh, tileMesh, plainMesh,
     acMesh, balcMesh, railMesh, awnMesh, tankMesh, solarMesh, shedMesh, signMeshes,
-    facMats, shpMats, signMats,
+    facMats, shpMats, signMats, westMats:shpMats.slice(SHOP_STYLES),
   };
 }

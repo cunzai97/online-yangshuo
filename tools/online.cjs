@@ -114,11 +114,32 @@ async function test() {
     assert.equal(copy.rider,null);
     assert.equal(copy.x,parked.x);
     assert.equal(copy.z,parked.z);
+    // 进同一间茶坊，独立验证灯光、同座互斥与离开后恢复单机状态。
+    await Promise.all([first,late].map(async p=>{
+      await p.keyboard.press('j');
+      await p.locator('[data-shop="tea"]').click();
+      await p.keyboard.down('Shift');
+      await p.keyboard.down('w');
+      await p.waitForFunction(()=>__stats.shops.shop==='tea' && __stats.shops.seat);
+      await p.keyboard.up('w');
+      await p.keyboard.up('Shift');
+    }));
+    await first.keyboard.press('r');
+    await late.waitForFunction(()=>!__stats.shops.lit && __stats.online.roomLights[4]);
+    await first.keyboard.press('e');
+    await late.waitForFunction(()=>__stats.online.nearby.some(p=>p.seated));
+    await late.keyboard.press('e');
+    await late.waitForFunction(()=>document.querySelector('#toast').textContent.includes('座位已经有人') && !__stats.player.seated);
+    await first.keyboard.press('e');
+    await late.waitForFunction(()=>!__stats.online.nearby.some(p=>p.seated));
+    await late.keyboard.press('e');
+    await first.waitForFunction(()=>__stats.online.nearby.some(p=>p.seated));
     await late.keyboard.press('l');
+    await late.waitForFunction(()=>!__stats.online.connected && __stats.shops.lit);
     await first.waitForFunction(()=>window.__stats.online.peers===0);
     assert.equal(sockets.length,3);
     assert.deepEqual(errors,[]);
-    console.log('OK 单人零连接、输入隔离、姓名牌、换装、同步夜景、同车互斥、下车交接、断线原地停车、后来者同一车位',parked);
+    console.log('OK 单人零连接、输入隔离、姓名牌、换装、同步夜景、同车互斥、下车交接、断线原地停车、后来者同一车位、店内灯光与座位交接',parked);
   } finally {
     await browser?.close();
     child.kill();

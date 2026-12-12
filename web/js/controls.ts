@@ -78,7 +78,7 @@ export function bindControls(canvas:HTMLCanvasElement, keys:Keys, action:(code:s
     const open = document.querySelector<HTMLDialogElement>('dialog[open]');
     if (open) {
       if (!(e.target instanceof HTMLInputElement) && !e.repeat &&
-          e.code === (open.id === 'profile' ? 'KeyI' : 'KeyH')) open.close();
+          e.code === (open.id === 'profile' ? 'KeyI' : open.id==='directory' ? 'KeyJ' : 'KeyH')) open.close();
       return;
     }
     if (e.code === 'Space' && e.target instanceof HTMLButtonElement) return;

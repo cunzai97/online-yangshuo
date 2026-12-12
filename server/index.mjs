@@ -36,8 +36,9 @@ wss.on('connection', (ws, req) => {
   const name = new URL(req.url, 'http://localhost').searchParams.get('room');
   if (!name || !/^[\p{L}\p{N}_-]{1,32}$/u.test(name)) return ws.close(1008, 'invalid room');
   // 每个房间只保存被用过的车，未动过的停车位共用离线底图。
-  const room = rooms.get(name) || {peers:new Map(), vehicles:new Map()};
-  const {peers, vehicles} = room;
+  const room = rooms.get(name) || {peers:new Map(), vehicles:new Map(),
+    roomLights:{0:true,1:true,2:true,3:true,4:true,7:true}};
+  const {peers, vehicles, roomLights} = room;
   if (peers.size >= 16) return ws.close(1008, 'room full');
   rooms.set(name, room);
   const id = randomUUID();
@@ -45,9 +46,9 @@ wss.on('connection', (ws, req) => {
   const broadcast = (msg, includeSelf = false) => {
     for (const peer of peers.values()) if (includeSelf || peer !== ws) send(peer, msg);
   };
-  function pose({x,y,z,yaw}, walk) {
+  function pose({x,y,z,yaw}, walk, seated = false) {
     const first = !ws.pose;
-    ws.pose = {type:'pose', id, x,y,z,yaw,walk, vehicle:mounted?.id ?? null,
+    ws.pose = {type:'pose', id, x,y,z,yaw,walk, seated:seated && walk && !mounted, vehicle:mounted?.id ?? null,
       ride:mounted ? sites[mounted.id].kind : 'walk'};
     broadcast(ws.pose);
     if (first && ws.profile) broadcast(ws.profile);
@@ -59,7 +60,7 @@ wss.on('connection', (ws, req) => {
     mounted = null;
   }
   const deny = reason => send(ws,{type:'denied',reason});
-  send(ws, {type:'hello', id, light:read.get(name)?.light || 'dusk', vehicles:[...vehicles.values()]});
+  send(ws, {type:'hello', id, light:read.get(name)?.light || 'dusk', roomLights, vehicles:[...vehicles.values()]});
   for (const peer of peers.values()) {
     if (!peer.pose) continue;
     send(ws, peer.pose);
@@ -78,6 +79,12 @@ wss.on('connection', (ws, req) => {
     if (message?.type === 'light' && ['day','dusk','night'].includes(message.light)) {
       if (read.get(name)?.light !== message.light) save.run(name, message.light);
       broadcast({type:'light', light:message.light});
+    } else if (message?.type === 'roomLight') {
+      const {shop,on} = message;
+      if (!Number.isInteger(shop) || !Object.hasOwn(roomLights,shop) || typeof on !== 'boolean') return;
+      if (roomLights[shop] === on) return;
+      roomLights[shop] = on;
+      broadcast({type:'roomLight',shop,on},true);
     } else if (message?.type === 'profile') {
       const {outfit} = message;
       const nickname = typeof message.name === 'string' ? message.name.trim() : '';
@@ -109,15 +116,23 @@ wss.on('connection', (ws, req) => {
       park();
       pose(position,true);
     } else if (message?.type === 'pose') {
-      const {x,z,yaw,walk,vehicle = null} = message;
-      if (!validPosition(message) || typeof walk !== 'boolean') return;
+      const {x,y,z,yaw,walk,vehicle = null,seated = false} = message;
+      if (!validPosition(message) || typeof walk !== 'boolean' || typeof seated !== 'boolean') return;
       if (vehicle !== null && mounted?.id !== vehicle) return;
       const now = performance.now();
       if (mounted && (!walk || vehicle === null)) park();
       else if (now - lastMove < 50) return;
       lastMove = now;
+      // 座位锚点固定。使用房间内最新姿态相互排斥，起身或离开即自动释放。
+      if (seated && walk && !mounted) {
+        for (const peer of peers.values()) {
+          if (peer !== ws && peer.pose?.seated && Math.abs(peer.pose.y-y) < .8 && distance(peer.pose,message) < .6) {
+            return send(ws,{type:'seatDenied',x,z});
+          }
+        }
+      }
       if (mounted) Object.assign(mounted,{x,z,yaw});
-      pose(message,walk);
+      pose(message,walk,seated);
     }
   });
   ws.on('close', () => {

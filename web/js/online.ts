@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { makePlayer } from './player.ts';
 import type { Fleet, Vehicle } from './vehicles.ts';
 
-type Pose = { x:number; y:number; z:number; yaw:number; walk:boolean; vehicle:number|null };
+type Pose = { x:number; y:number; z:number; yaw:number; walk:boolean; vehicle:number|null; seated:boolean };
 type Peer = {
   pose: Pose; position: THREE.Vector3; avatar: ReturnType<typeof makePlayer>;
   name: string; tag?: THREE.Sprite;
@@ -49,21 +49,48 @@ function releaseTag(peer:Peer) {
 }
 
 export function makeOnline(scene: THREE.Scene, surfaceAt: (x:number,z:number) => number,
-  setMode:(name:string)=>void, fleet:Fleet, changed:(v:Vehicle|null)=>void, notify:(text:string)=>void) {
+  setMode:(name:string)=>void, fleet:Fleet, changed:(v:Vehicle|null)=>void, notify:(text:string)=>void,
+  setRoomLight:(shop:number,on:boolean)=>void, stand?:()=>void) {
   const selected = new URLSearchParams(location.search).get('room');
   const room = selected || '西街';
   const status = document.getElementById('room');
   const peers = new Map<string,Peer>();
+  const localLights:Record<number,boolean> = {0:true,1:true,2:true,3:true,4:true,7:true};
   const stats = {
-    connected:false, peers:0, visible:0,
+    connected:false, peers:0, visible:0, roomLights:{...localLights},
     get nearby() {
       return [...peers.values()].filter(p => p.avatar.state.visible && p.tag?.visible)
-        .map(p => ({name:p.tag.name, outfit:p.avatar.state.outfit, ride:p.avatar.state.ride}));
+        .map(p => ({name:p.tag.name, outfit:p.avatar.state.outfit, ride:p.avatar.state.ride,
+          seated:p.avatar.state.seated, x:p.position.x, y:p.position.y, z:p.position.z}));
     }
   };
   let socket: WebSocket | undefined, last = 0, sent: Pose | undefined;
   let profile = {type:'profile', name:'游客', outfit:0};
   let pending = true, waiting = false;
+  function applyLight(shop:number,on:boolean) {
+    if (stats.roomLights[shop] === on) return;
+    stats.roomLights[shop] = on;
+    setRoomLight(shop,on);
+  }
+  function applyLights(lights:Record<number,boolean>) {
+    for (const key in localLights) applyLight(+key,lights?.[key] ?? true);
+  }
+  function roomLight(shop:number,on:boolean) {
+    if (!Object.hasOwn(localLights,shop)) return;
+    if (!stats.connected) localLights[shop] = on;
+    else if (!send({type:'roomLight',shop,on})) {
+      notify('店内灯光未同步，请稍后再试');
+      return;
+    }
+    applyLight(shop,on);
+  }
+  function atDoor(x:number,z:number) {
+    for (const {pose} of peers.values()) {
+      if (pose.walk && pose.vehicle == null && (x-pose.x)**2 + (z-pose.z)**2 < 9 &&
+          Math.abs(pose.y-surfaceAt(x,z)) < 1.5) return true;
+    }
+    return false;
+  }
   function setProfile(name:string, outfit:number) {
     if (name === profile.name && outfit === profile.outfit) return;
     profile = {type:'profile', name, outfit};
@@ -90,6 +117,7 @@ export function makeOnline(scene: THREE.Scene, surfaceAt: (x:number,z:number) =>
       const m = JSON.parse(event.data);
       if (m.type === 'hello') {
         stats.connected = true;
+        applyLights(m.roomLights);
         fleet.enter(m.id,m.vehicles);
         changed(null);
         pending = true;
@@ -97,6 +125,18 @@ export function makeOnline(scene: THREE.Scene, surfaceAt: (x:number,z:number) =>
         last = 0;
       }
       if (m.type === 'light' || m.type === 'hello') setMode(m.light);
+      if (m.type === 'roomLight') {
+        applyLight(m.shop,m.on);
+        return;
+      }
+      if (m.type === 'seatDenied') {
+        // 迟到的回包不能把后来换到另一个座位的人拉起来。
+        if (sent?.seated && sent.x === m.x && sent.z === m.z) {
+          stand?.();
+          notify('这个座位已经有人了');
+        }
+        return;
+      }
       if (m.type === 'denied') {
         waiting = false;
         notify(m.reason);
@@ -135,6 +175,7 @@ export function makeOnline(scene: THREE.Scene, surfaceAt: (x:number,z:number) =>
       waiting = false;
       if (stats.connected) {
         fleet.leave();
+        applyLights(localLights);
         changed(null);
       }
       stats.connected = false;
@@ -172,21 +213,21 @@ export function makeOnline(scene: THREE.Scene, surfaceAt: (x:number,z:number) =>
     changed(null);
     return true;
   }
-  function update(x:number,y:number,z:number,yaw:number,walk:boolean,dt:number) {
+  function update(x:number,y:number,z:number,yaw:number,walk:boolean,dt:number,seated=false) {
     if (!stats.connected) return;
     const now = performance.now();
     if (pending && send(profile)) pending = false;
     const vehicle = fleet.mounted?.id ?? null;
     if (!waiting && now - last >= 100 && (!sent || sent.x !== x || sent.y !== y || sent.z !== z ||
-        sent.yaw !== yaw || sent.walk !== walk || sent.vehicle !== vehicle || now - last >= 2000)) {
-      const pose = {type:'pose', x,y,z,yaw,walk,vehicle};
+        sent.yaw !== yaw || sent.walk !== walk || sent.vehicle !== vehicle || sent.seated !== seated || now - last >= 2000)) {
+      const pose = {type:'pose', x,y,z,yaw,walk,vehicle,seated};
       if (send(pose)) { sent = pose; last = now; }
     }
     stats.visible = 0;
     for (const [id,peer] of peers) {
       const {avatar, pose, position} = peer;
       const dx = position.x, dz = position.z;
-      const distance = Math.hypot(pose.x-x, pose.z-z);
+      const distance = Math.hypot(pose.x-x, pose.y-y, pose.z-z);
       const hidden = !pose.walk || distance > 100 || distance < 0.6;
       position.lerp(pose, hidden || Math.hypot(pose.x-dx, pose.z-dz) > 8 ? 1 : 1-Math.exp(-14*dt));
       const v = pose.vehicle == null ? null : fleet.all[pose.vehicle];
@@ -194,6 +235,7 @@ export function makeOnline(scene: THREE.Scene, surfaceAt: (x:number,z:number) =>
       if (ridden) fleet.drive(ridden,position.x,position.z,pose.yaw);
       if (hidden) { avatar.hide(); continue; }
       avatar.setRide(ridden?.kind ?? 'walk');
+      avatar.setSeated(!!pose.seated);
       avatar.remote(dt,now/1000,position,pose.yaw,position.x-dx,position.z-dz,ridden?.pedal);
       if (walk && distance < 30) {
         if (!peer.tag) {
@@ -202,7 +244,7 @@ export function makeOnline(scene: THREE.Scene, surfaceAt: (x:number,z:number) =>
         }
         const tag = peer.tag;
         tag.visible = true;
-        tag.position.y = ridden ? 2.22 : 2.13;
+        tag.position.y = ridden ? 2.22 : pose.seated ? 1.74 : 2.13;
         tag.material.opacity = Math.min(1, (30-distance)/6);
         // 固定约 26px 高，保留场景深度测试，让墙面遮住姓名牌。
         const s = .67 / innerHeight;
@@ -218,6 +260,6 @@ export function makeOnline(scene: THREE.Scene, surfaceAt: (x:number,z:number) =>
   }
   addEventListener('pagehide', () => socket?.close(1000));
   show();
-  return {update, stats, toggle, mount, park, get waiting(){return waiting;}, setProfile, joinSelected: () => { if (selected && !socket) connect(); },
+  return {update, stats, toggle, mount, park, roomLight, atDoor, get waiting(){return waiting;}, setProfile, joinSelected: () => { if (selected && !socket) connect(); },
     light:(light:string) => send({type:'light', light})};
 }

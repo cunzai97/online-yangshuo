@@ -99,7 +99,7 @@ dd kbd {color:var(--green);border-color:#bed2c5;background:#edf2e8;font-size:12p
 @media(pointer:coarse),(max-width:650px) {
   #guide {display:none}
   nav {bottom:max(16px,env(safe-area-inset-bottom));width:max-content}
-  nav button {flex-direction:column;gap:4px;font-size:11px;padding:6px;min-width:min(14vw,75px)}
+  nav button {flex-direction:column;gap:4px;font-size:11px;padding:5px 2px;min-width:min(13vw,75px)}
   #credit {font-size:8px;bottom:2px}
   .actions button {padding:10px 8px;gap:4px;font-size:12px}
   #myName,#room {max-width:15vw}
@@ -138,4 +138,26 @@ dd kbd {color:var(--green);border-color:#bed2c5;background:#edf2e8;font-size:12p
   .actions button,.location {padding:6px 9px}
   .seal {display:none}
   #toast {top:72px}
+}
+
+#shopTools {position:fixed;bottom:94px;left:50%;transform:translateX(-50%);display:flex;padding:4px;background:#143d39ed}
+#shopTools button {padding:7px 12px;border-radius:11px}
+#shopTools svg {color:var(--sun)}
+#directory {width:min(488px,94vw);padding:30px}
+#directory p {margin:8px 0 18px;color:#5a736a}
+#directory small {display:block;margin-top:17px;line-height:1.8;color:#47665c}
+#destinations {display:grid;gap:9px;grid-template-columns:repeat(2,1fr)}
+#destinations button {border-radius:11px;border:1px solid #e6d7bd;background:#f7eddb;justify-content:space-between;padding:16px 15px;font:700 18px "Songti SC",serif}
+#destinations button:nth-child(2n+1) {background:#e6efe3;border-color:#c9dbcc}
+#destinations button::after {content:"↗";font:16px system-ui;color:#5d7966}
+#destinations button:hover {background:#cce3cf}
+@media(max-width:650px),(pointer:coarse){
+  #shopTools {bottom:auto;top:84px}
+  #shopTools button {font-size:12px;padding:7px 10px}
+  #directory {padding:23px 16px}
+  #destinations button {padding:14px 10px;font-size:16px}
+  #hud nav {gap:0;max-width:98vw}
+  #hud nav button {min-width:0;flex:1}
+  #hud nav {width:min(98vw,515px)}
+  #toast:not([hidden]) ~ #shopTools {visibility:hidden}
 }

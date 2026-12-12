@@ -5,7 +5,7 @@ import { placeOnWheels, type Ride } from './ride.ts';
 
 export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number) => number, blocked: import("./world.ts").Blocked, third: boolean, outfit = 0) {
   if (!Number.isInteger(outfit) || !outfits[outfit]) outfit = 0;
-  const state = {third, visible:false, distance:0, facing:0, outfit, ride:'walk' as Ride};
+  const state = {third, visible:false, distance:0, facing:0, outfit, ride:'walk' as Ride, seated:false, indoor:false};
   const root = new THREE.Group();
   root.rotation.order = 'YXZ';
   scene.add(root);
@@ -37,7 +37,10 @@ export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number)
   }
   function setRide(id:Ride) {
     state.ride = id;
+    if (id !== 'walk') state.seated = false;
   }
+  function setSeated(v:boolean) { state.seated = v && state.ride === 'walk'; }
+  function setIndoor(v:boolean) { state.indoor = v; }
 
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 64;
@@ -48,13 +51,42 @@ export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number)
     new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(canvas), transparent:true, depthWrite:false,
       polygonOffset:true, polygonOffsetFactor:-2, polygonOffsetUnits:-2}));
   scene.add(shadow);
-  let zoom = 3.65, distance = zoom, facing, stride = 0, duck = 0, phase = 0;
+  let zoom = 3.65, distance = zoom, facing, stride = 0, duck = 0, phase = 0, sit = 0;
   const up = new THREE.Vector3(0,1,0), normal = new THREE.Vector3();
   function show(v) {
     root.visible = shadow.visible = state.visible = v;
     if (!v) state.distance = 0;
   }
   show(false);
+  const minCamera = 1.05;
+  // 落地选角和逐帧避障共用同一条检测线，避免脚下能站、身后却放不下镜头。
+  function clearance(x:number,z:number,ground:number,target:number,bx:number,by:number,bz:number,range:number) {
+    for (let d=.18; d<=range+.18; d+=.16) {
+      const cx=x+bx*d, cz=z+bz*d, cy=target+by*d;
+      if (blocked(cx,cz,.32) || cy < surfaceAt(cx,cz)+.36 || (state.indoor && cy > ground+2.8)) {
+        return Math.max(0,d-.35);
+      }
+    }
+    return range;
+  }
+  function prepareLanding(x:number,z:number,yaw:number,pitch:number):number|null {
+    if (!state.third) return yaw;
+    const ground = surfaceAt(x,z), tilt = clamp(pitch-.145,-1.15,.23);
+    const horizontal = Math.cos(tilt);
+    let best = 0, angle = yaw;
+    // 保持落点不动。按偏离原朝向的角度由小到大尝试，狭小空间取最宽的一侧。
+    for (const n of [0,1,-1,2,-2,3,-3,4,-4,5,-5,6]) {
+      const a = yaw + n*Math.PI/6;
+      const space = clearance(x,z,ground,ground+1.1,Math.sin(a)*horizontal,-Math.sin(tilt),Math.cos(a)*horizontal,zoom);
+      if (space > best) { angle=a; best=space; }
+      if (best >= Math.min(zoom,2.25)) break;
+    }
+    if (best < minCamera) return null;
+    distance = best;
+    facing = angle;
+    duck = sit = stride = 0;
+    return angle;
+  }
   function scroll(delta) {
     if (!delta) return;
     if (!state.third && delta > 0) { state.third = true; zoom = 1.6; }
@@ -87,12 +119,14 @@ export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number)
     }
   }
   function update(camera: THREE.PerspectiveCamera | null, dt: number, time: number, x: number, z: number,
-    yaw: number, pitch: number, dx: number, dz: number, jump: number, vy: number, crouch: boolean, dip: number, heading = yaw, pedal = 0) {
+    yaw: number, pitch: number, dx: number, dz: number, jump: number, vy: number, crouch: boolean, dip: number,
+    heading = yaw, pedal = 0, remoteFloor?:number) {
+    sit = lerp(sit,state.seated ? 1 : 0,1-Math.exp(-14*dt));
     if (!state.third) { show(false); facing = yaw; return; }
     const travel = Math.hypot(dx,dz);
     facing ??= yaw;
     const riding = state.ride !== 'walk';
-    if (riding) facing = heading;
+    if (riding || state.seated) facing = heading;
     else if (travel > 0) {
       const a = Math.atan2(-dx,-dz) - facing;
       facing += Math.atan2(Math.sin(a),Math.cos(a)) * (1 - Math.exp(-15*dt));
@@ -102,28 +136,24 @@ export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number)
     stride = lerp(stride, Math.min(1,speed/2.4), 1-Math.exp(-16*dt));
     duck = lerp(duck, crouch ? 1 : 0, 1-Math.exp(-12*dt));
     phase += travel * 4.1;
-    const ground = surfaceAt(x,z), target = ground + 1.1 + jump - .32*duck;
+    const ground = remoteFloor ?? surfaceAt(x,z);
+    const target = ground + 1.1 + jump - .32*duck - .27*sit;
     if (camera) {
       const tilt = clamp(pitch-.145,-1.15,.23);
       const bx = Math.sin(yaw)*Math.cos(tilt), bz = Math.cos(yaw)*Math.cos(tilt);
       const wanted = zoom + (riding ? .85 : 0) + .5*clamp((speed-2.4)/2.6,0,1);
       distance = lerp(distance,wanted,1-Math.exp(-7*dt));
-      // 镜头碰墙立即收近，障碍消失后再平滑回弹。保留第一人称机位作狭小空间回退。
-      for (let d=.18; d<=distance+.18; d+=.16) {
-        const cx=x+bx*d, cz=z+bz*d;
-        if (blocked(cx,cz,.32) || target-Math.sin(tilt)*d < surfaceAt(cx,cz)+.36) {
-          distance = Math.max(0,d-.35);
-          break;
-        }
-      }
-      if (distance < 1.05) { show(false); return; }
+      if (state.indoor) distance = Math.min(2.05,distance);
+      distance = clearance(x,z,ground,target,bx,-Math.sin(tilt),bz,distance);
+      if (distance < minCamera) { show(false); return; }
       state.distance = distance;
       camera.position.set(x+bx*distance,target-Math.sin(tilt)*distance,z+bz*distance);
       camera.rotation.set(tilt,yaw,0,'YXZ');
     }
     show(true);
     shadow.position.set(x,ground+.022,z);
-    normal.set(surfaceAt(x-.22,z)-surfaceAt(x+.22,z),.44,surfaceAt(x,z-.22)-surfaceAt(x,z+.22));
+    if (remoteFloor !== undefined) normal.copy(up);
+    else normal.set(surfaceAt(x-.22,z)-surfaceAt(x+.22,z),.44,surfaceAt(x,z-.22)-surfaceAt(x,z+.22));
     shadow.quaternion.setFromUnitVectors(up,normal.normalize());
     shadow.material.opacity = 1/(1+jump*2);
     if (riding) {
@@ -134,14 +164,15 @@ export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number)
     root.position.set(x,ground+jump,z);
     root.rotation.set(0,facing,0);
     const sin = Math.sin(facing), cos = Math.cos(facing);
-    const hip = .93-.30*duck-dip-.035*stride*Math.abs(Math.sin(phase));
+    // 坐面高 .45，髋关节离坐面约 .09。复用步行的膝盖解算，让鞋底始终贴地。
+    const hip = lerp(.93-.30*duck-dip-.035*stride*Math.abs(Math.sin(phase)),.54,sit);
     body.position.y = hip+.007*Math.sin(time*2.8);
-    body.rotation.x = -.28*duck-.1*stride;
+    body.rotation.x = lerp(-.28*duck-.1*stride,-.1,sit);
     for (const {side,arm,forearm,thigh,calf,shoe} of limbs) {
       const swing = side*Math.sin(phase)*stride;
-      const step = jump > 0 ? side*.13 : .245*swing;
-      const lift = jump > 0 ? .11+side*.055*Math.sign(vy) : Math.max(0,side*Math.cos(phase))*stride*.125;
-      const foot = surfaceAt(x+side*.117*cos-step*sin,z-side*.117*sin-step*cos);
+      const step = lerp(jump > 0 ? side*.13 : .245*swing,.425+side*.026,sit);
+      const lift = (1-sit)*(jump > 0 ? .11+side*.055*Math.sign(vy) : Math.max(0,side*Math.cos(phase))*stride*.125);
+      const foot = remoteFloor ?? surfaceAt(x+side*.117*cos-step*sin,z-side*.117*sin-step*cos);
       // 两段等长腿按各自落脚点解膝角，鞋底保持水平。
       const drop = hip-.115-lift-(jump > 0 ? 0 : foot-ground);
       const bend = Math.acos(clamp(Math.hypot(drop,step)/.85,0,1));
@@ -151,14 +182,17 @@ export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number)
       thigh.rotation.x = Math.atan2(step,drop)+bend;
       calf.rotation.x = -2*bend;
       shoe.rotation.x = -thigh.rotation.x-calf.rotation.x;
-      arm.rotation.x = jump > 0 ? -.8 : -.57*swing;
-      arm.rotation.z = side*(jump > 0 ? .72 : .09);
-      forearm.rotation.x = .10+.25*stride;
+      arm.rotation.x = lerp(jump > 0 ? -.8 : -.57*swing,.3,sit);
+      arm.rotation.z = side*lerp(jump > 0 ? .72 : .09,-.17,sit);
+      forearm.rotation.x = lerp(.10+.25*stride,1.14,sit);
     }
   }
   function remote(dt:number,time:number,p:THREE.Vector3,yaw:number,dx:number,dz:number,pedal=0) {
     if (Math.hypot(dx,dz) < 0.001) facing = yaw;
-    update(null,dt,time,p.x,p.z,yaw,0,dx,dz,Math.max(0,p.y-surfaceAt(p.x,p.z)),0,false,0,yaw,pedal);
+    const dy = p.y-surfaceAt(p.x,p.z);
+    // 跳跃最高约 0.56m。上下层重叠时，以同游者传来的楼面高度落脚。
+    const otherLevel = Math.abs(dy) > .8;
+    update(null,dt,time,p.x,p.z,yaw,0,dx,dz,otherLevel ? 0 : Math.max(0,dy),0,false,0,yaw,pedal,otherLevel ? p.y : undefined);
   }
   function dispose() {
     root.removeFromParent();
@@ -169,5 +203,5 @@ export function makePlayer(scene: THREE.Scene, surfaceAt: (x: number, z: number)
     shadow.material.dispose();
     shadow.geometry.dispose();
   }
-  return {root, state, setOutfit, setRide, scroll, update, remote, dispose, hide:()=>show(false)};
+  return {root, state, prepareLanding, setOutfit, setRide, setSeated, setIndoor, scroll, update, remote, dispose, hide:()=>show(false)};
 }

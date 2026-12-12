@@ -9,6 +9,7 @@
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
+    <symbol id="store" viewBox="0 0 24 24"><path d="M4 11v10h16V11M3 4h18l1 6q-2 4-5 0-3 4-5 0-3 4-5 0-3 4-5 0ZM9 21v-6h6v6M7 10l1-6m4 6V4m5 6-1-6"/></symbol>
     <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 6 0 0 1 16 0v1"/></symbol>
     <symbol id="friends" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-8 14-8 14 0M16 5a3.5 3.5 0 0 1 0 7m2 3q4 1 4 5"/></symbol>
     <symbol id="bike" viewBox="0 0 24 24"><circle cx="5" cy="16" r="4"/><circle cx="19" cy="16" r="4"/><path d="M5 16 9 8l4 8H5m8 0 4-8H9M7 5h3m-2 0 1 3m10 8-3-12h3"/></symbol>
@@ -44,10 +45,15 @@
   <button id="vehicleHint" class="glass" data-key="KeyB" hidden><svg><use href="#bike"/></svg><span></span></button>
   <div id="motion" class="glass" hidden><strong id="kmh">0</strong> km/h <span>空格刹车</span></div>
   <div id="guide">点击街景控制视角 <i></i> WASD 移动 <i></i> I 换装 <i></i> Esc 释放鼠标</div>
+  <div class="glass" id="shopTools" hidden>
+    <button data-key="KeyE"><span>坐下</span><kbd>E</kbd></button>
+    <button data-key="KeyR"><svg><use href="#sun"/></svg><span>关灯</span><kbd>R</kbd></button>
+  </div>
   <nav class="glass" aria-label="漫游工具">
     <button data-key="KeyB" title="走近街边车辆上车，再按一次停车"><svg><use id="travelIcon" href="#bike"/></svg><span id="travel">找车</span><kbd>B</kbd></button>
     <button data-key="KeyF" title="切换第一、第三人称"><svg><use href="#camera"/></svg><span id="view">第一人称</span><kbd>F</kbd></button>
     <button data-key="KeyV"><svg><use href="#fly"/></svg><span id="flight">飞行</span><kbd>V</kbd></button>
+    <button data-key="KeyJ" title="西街 · 六家可进店铺"><svg><use href="#store"/></svg>逛店<kbd>J</kbd></button>
     <button data-key="KeyM"><svg><use href="#map"/></svg>地图<kbd>M</kbd></button>
     <button data-key="KeyG"><svg><use href="#layers"/></svg><span id="quality"></span><kbd>G</kbd></button>
     <button data-key="KeyH"><svg><use href="#help"/></svg>操作<kbd>H</kbd></button>
@@ -73,15 +79,23 @@
     <div class="submit"><button type="button" class="cancel">取消</button><button id="saveProfile" type="submit">保存装扮</button></div>
   </form>
 </dialog>
+<dialog id="directory" aria-labelledby="shopTitle">
+  <button class="close" aria-label="关闭店铺列表"><svg><use href="#close"/></svg></button>
+  <h2 id="shopTitle">西街小店</h2>
+  <p>选一家到门口，往前走即可进店。</p>
+  <div id="destinations"></div>
+  <small>在店里按 E 坐下，按 R 开关灯。花间客栈左侧楼梯可上二楼。</small>
+</dialog>
 <dialog id="helpPanel" aria-labelledby="helpTitle">
   <button class="close" aria-label="关闭操作说明"><svg><use href="#close"/></svg></button>
   <h2 id="helpTitle">漫游指南</h2>
   <dl>
-    <dt>人物</dt><dd><kbd>I</kbd> 改名、换装、选车　<kbd>L</kbd> 加入或离开同游</dd>
+    <dt>人物</dt><dd><kbd>I</kbd> 改名、换装　<kbd>L</kbd> 加入或离开同游</dd>
     <dt>视角</dt><dd>点击街景后移动鼠标，<kbd>Esc</kbd> 释放。<kbd>F</kbd> 切换视角，滚轮调远近</dd>
     <dt>步行</dt><dd><kbd>WASD</kbd> 移动　<kbd>Shift</kbd> 跑　<kbd>空格</kbd> 跳　<kbd>C</kbd> 蹲</dd>
     <dt>骑行</dt><dd><kbd>B</kbd> 走近街边的车上车，再按一次原地停车。<kbd>W/S</kbd> 前进或倒车　<kbd>A/D</kbd> 转向　<kbd>空格</kbd> 刹车</dd>
     <dt>飞行</dt><dd><kbd>V</kbd> 起飞或落地　<kbd>Q/E</kbd> 降低或升高</dd>
+    <dt>逛店</dt><dd><kbd>J</kbd> 选店　<kbd>E</kbd> 坐下或起身　<kbd>R</kbd> 开关灯</dd>
     <dt>地图</dt><dd><kbd>M</kbd> 开关地图，滚轮缩放，点击道路传送</dd>
     <dt>光影</dt><dd><kbd>1/2/3</kbd> 白天、黄昏、夜晚，房间内共享</dd>
     <dt>画面</dt><dd><kbd>G</kbd> 切换画质　<kbd>P</kbd> 查看本机性能</dd>
