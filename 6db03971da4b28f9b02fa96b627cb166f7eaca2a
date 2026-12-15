@@ -1,0 +1,36 @@
+web/js/player.js
+  s_782ca62dde2f21::t_a875566d9439ae 1-141
+web/main.js
+  s_782ca62dde2f21::t_a7b4a6c82ce912 2,257-262
+  s_782ca62dde2f21::t_397e38d9d11020 263,507,535-536,547,585,622,694
+web/index.html
+  s_782ca62dde2f21::t_a7b4a6c82ce912 31,40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6db03971da4b28f9b02fa96b627cb166f7eaca2a",
+  "prompts": {},
+  "sessions": {
+    "s_782ca62dde2f21": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2690d-85b8-7003-a315-5b83eef63394",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_08899a5f9e8719": 9,
+    "t_10551f61623637": 9,
+    "t_5360ab8288ce73": 9,
+    "t_8ea8e55058e8aa": 9,
+    "t_9b6568b86f2aa4": 9,
+    "t_a7b4a6c82ce912": 6,
+    "t_a875566d9439ae": 6,
+    "t_bf991b9cdaac7a": 9,
+    "t_df60c366a7906f": 9,
+    "t_fa307ffad4bbea": 9
+  }
+}

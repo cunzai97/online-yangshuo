@@ -1,0 +1,112 @@
+web/js/online.ts
+  s_f1e7fb568341af::t_b2650e799dd861 5
+  s_e5109e149e533b::t_3f4502a15519e0 53,89-90,130-137
+  s_e5109e149e533b::t_8235ee48959bc3 52,58,60,63-64,70-88,91-93,120,128-129,138-139,178,216,222-223,230
+  s_f1e7fb568341af::t_ffaa7c96bac88c 238,247,263
+web/js/shopShell.ts
+  s_e5109e149e533b::t_ba4d797b9f4157 1-286
+  s_e5109e149e533b::t_e28ef2c9cfc6e1 287-295
+web/js/player.ts
+  s_f1e7fb568341af::t_1281378249bd04 140
+  s_e5109e149e533b::t_a9b5e35c64de1d 61-89,146-147,193-194
+  s_e5109e149e533b::t_17c862328828d8 8,40,42-43,54,122,155-156,167-168,170
+  s_f1e7fb568341af::t_e59aa858ae008e 187
+  s_e5109e149e533b::t_6ea03958003bc7 123-124,129,139,148,173-175,185-186,192,195,206
+README.md
+  s_bebc17947f87c3::t_2a975c4dda9b68 39
+  s_f1e7fb568341af::t_375f4e42920411 40-55,74-76,156-158
+  s_f1e7fb568341af::t_5fd956b4a0b624 159-161,235
+server/index.mjs
+  s_f1e7fb568341af::t_b2650e799dd861 49
+  s_e5109e149e533b::t_3f4502a15519e0 126-132
+  s_e5109e149e533b::t_b0ebea181cfa1c 39-41,51,63,82-87,119
+  s_bebc17947f87c3::t_f9da5f1e4032d4 120,133,135
+tools/online.cjs
+  s_bebc17947f87c3::t_af4d50c775d46e 117-135
+  s_bebc17947f87c3::t_3b4f4928a30990 136,138,142
+web/ui.css
+  s_f1e7fb568341af::t_15421fe4c29a2d 102
+  s_f1e7fb568341af::t_1236c47626a2e8 142-163
+web/js/furnish.ts
+  s_e5109e149e533b::t_485f3637991618 1-336,338,340
+  s_e5109e149e533b::t_635e4521c26f0c 337,339,341-420
+web/index.html
+  s_bebc17947f87c3::t_020abb2fa80440 12
+  s_f1e7fb568341af::t_fd64671076138a 48-51,56,82-88,93,98
+web/main.ts
+  s_bebc17947f87c3::t_af4d50c775d46e 16-17,82-83,183,186-187,200-201,220-222,224,318-323,419-424,428,430-431,459-519,522,549,601,749-751,760,772
+  s_e5109e149e533b::t_a9b5e35c64de1d 635-638
+  s_e5109e149e533b::t_3832c8de765ce7 520-521,576,599-600,625,639-644,647,665-666,677,691-700,712,717,729,771,773-774,776,825
+package.json
+  s_e5109e149e533b::t_198e100df16c6c 14-15
+tools/landing.cjs
+  s_e5109e149e533b::t_1f17338eae4986 1-68
+tools/shops.cjs
+  s_e5109e149e533b::t_f3c865e81b1aba 1-125
+web/js/city.ts
+  s_e5109e149e533b::t_2c40584b96342a 26,73,135-142,423
+web/js/controls.ts
+  s_bebc17947f87c3::t_a48e99c4cfdcdf 81
+web/js/shopSites.ts
+  s_e5109e149e533b::t_fa3d4c865eab85 1-40
+web/js/shops.ts
+  s_e5109e149e533b::t_8e055158d1fbd6 1-227
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "de44f6df0f65fd67cf349c30fc7c305d4fe829cb",
+  "prompts": {},
+  "sessions": {
+    "s_bebc17947f87c3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a269a9-960a-78f1-92bc-8ff43f7703e6",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_e5109e149e533b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a268e6-245c-71f3-8be5-5cc1c35096cc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_f1e7fb568341af": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a269af-4f05-7591-89a0-30eb49fd68a4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_020abb2fa80440": 1,
+    "t_1281378249bd04": 2,
+    "t_15421fe4c29a2d": 2,
+    "t_17c862328828d8": 6,
+    "t_2a975c4dda9b68": 1,
+    "t_2e2e402ab207f3": 1,
+    "t_375f4e42920411": 2,
+    "t_3f4502a15519e0": 6,
+    "t_485f3637991618": 6,
+    "t_487ba62d200d7e": 1,
+    "t_6ee0e6e5902540": 1,
+    "t_8235ee48959bc3": 6,
+    "t_9ac3a74c0c0eb2": 1,
+    "t_a2cd935e9c2cf6": 1,
+    "t_a9b5e35c64de1d": 20,
+    "t_af4d50c775d46e": 1,
+    "t_b0ebea181cfa1c": 6,
+    "t_b2650e799dd861": 2,
+    "t_ba4d797b9f4157": 6,
+    "t_c40796591ac3b6": 1,
+    "t_e495cc0736483e": 1,
+    "t_e59aa858ae008e": 2,
+    "t_eee5a021196508": 1,
+    "t_f4e54a5de20abb": 6
+  }
+}

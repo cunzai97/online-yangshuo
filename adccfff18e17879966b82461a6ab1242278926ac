@@ -1,0 +1,106 @@
+web/main.ts
+  s_e5109e149e533b::t_6ad0c46000e2ca 1-242,245-450,452-483,488-537,539-620,625-661
+  s_e5109e149e533b::t_f6d2592523b44b 243-244,451,484-487,538
+  s_e5109e149e533b::t_72715bb96d4bfe 621-624
+tools/shot.mjs
+  s_e5109e149e533b::t_ee65dd6ab9f22e 26-28
+  s_e5109e149e533b::t_80fce62752183c 29-30
+web/js/online.ts
+  s_e5109e149e533b::t_72715bb96d4bfe 1-85
+tools/online.cjs
+  s_e5109e149e533b::t_72715bb96d4bfe 1-36,39-62
+  s_e5109e149e533b::t_80fce62752183c 37-38
+web/js/player.ts
+  s_e5109e149e533b::t_c3e5175adaedbe 1-158
+vite.config.ts
+  s_e5109e149e533b::t_80fce62752183c 1-21
+README.md
+  s_e5109e149e533b::t_1e7c67090e6ea9 11,16-17,19-21,25-36,44,47,62,66,71,86,90-92,94-95,99,106-107,109,198
+  s_e5109e149e533b::t_2be21d5f1eedc8 6-7
+tools/bench.cjs
+  s_e5109e149e533b::t_ee65dd6ab9f22e 41-43,63,80,109-112,117-120
+tools/gl-meter.cjs
+  s_e5109e149e533b::t_b94780179677fa 39-44,50,55-60,64
+server/index.mjs
+  s_e5109e149e533b::t_72715bb96d4bfe 1-79
+web/js/roads.ts
+  s_e5109e149e533b::t_ffb023a838b6c4 1-392
+tools/compare.cjs
+  s_e5109e149e533b::t_417066ee8d0032 19,23,67
+.gitignore
+  s_e5109e149e533b::t_45c215b9a56076 6-9
+package-lock.json
+  s_e5109e149e533b::t_22aec4117618d5 1-1021
+package.json
+  s_e5109e149e533b::t_c574b7773c78a9 1-30
+pipeline/bake-roads.mjs
+  s_e5109e149e533b::t_af8dcddb867e1c 1-85
+pipeline/pack_world.py
+  s_e5109e149e533b::t_e2a23aab8848cd 1-66
+run.sh
+  s_e5109e149e533b::t_e887ff199a154f 2,5-22,24-30
+tsconfig.json
+  s_e5109e149e533b::t_b275a62748ec63 1-9
+web/index.html
+  s_e5109e149e533b::t_37d767f93595d4 5,16-17,34,38
+web/js/city.ts
+  s_e5109e149e533b::t_2a9a3410332139 2-3,7,15,26,30,347
+web/js/graphics.ts
+  s_e5109e149e533b::t_496d577c24973a 1-101
+web/js/loader.ts
+  s_e5109e149e533b::t_9f412aadaca514 2-3,30,41,45,47,50,52,58,64-65,70,98
+web/js/map2d.ts
+  s_e5109e149e533b::t_1bc9ef9c630778 9
+web/js/physics.ts
+  s_e5109e149e533b::t_99f687ae0aba77 1-37
+web/js/post.ts
+  s_e5109e149e533b::t_bd2d851bb84de8 1-17
+web/js/shopfront.ts
+  s_e5109e149e533b::t_0cbe6cadf8e4fb 1,15
+web/js/street.ts
+  s_e5109e149e533b::t_ef60e7b1c4737f 2,41
+web/js/terrain.ts
+  s_e5109e149e533b::t_343c1f9bb026a7 2-3,6,28,55
+web/js/textures.ts
+  s_e5109e149e533b::t_f2c5704108f03e 2,168,285,299,387
+web/js/tiles.ts
+  s_e5109e149e533b::t_5731b321b5376a 1-99
+web/js/util.ts
+  s_e5109e149e533b::t_f45370b11980de 3-5,8,19,25,52,63
+web/js/visibility.ts
+  s_e5109e149e533b::t_c9deac8bc37d5b 2,5,26,162,204,210,229
+web/js/world.ts
+  s_e5109e149e533b::t_b996518ebf8143 1-26
+web/js/world.worker.ts
+  s_e5109e149e533b::t_a957d8a28b73fc 1-68
+web/js/xijie.ts
+  s_e5109e149e533b::t_5444117b536a6a 2,118-119,123
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "adccfff18e17879966b82461a6ab1242278926ac",
+  "prompts": {},
+  "sessions": {
+    "s_e5109e149e533b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a268e6-245c-71f3-8be5-5cc1c35096cc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1e7c67090e6ea9": 13,
+    "t_417066ee8d0032": 13,
+    "t_6ad0c46000e2ca": 13,
+    "t_72715bb96d4bfe": 13,
+    "t_80fce62752183c": 13,
+    "t_b94780179677fa": 13,
+    "t_c3e5175adaedbe": 13,
+    "t_ee65dd6ab9f22e": 13,
+    "t_f6d2592523b44b": 13,
+    "t_ffb023a838b6c4": 13
+  }
+}
