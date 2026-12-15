@@ -24,8 +24,8 @@ export function makeGround(t: import("./world.ts").Terrain) {
   return { cols, rows, h, h0, dx, dz, groundY, groundY0: sampler(h0) };
 }
 
-// 城区判定: 120m 网格里建筑数 >= 3 的格子(再外扩一圈), 用来决定人行道/行道树/路灯
-export function makeTownMask(osm: import("./world.ts").World) {
+// 按 120 米网格中的建筑数量划定城区，再外扩一圈。
+export function makeTownMask(osm: import("./world.ts").World, minBuildings = 3) {
   const C = 120;
   const cnt = new Map();
   for (const b of osm.buildings) {
@@ -36,7 +36,7 @@ export function makeTownMask(osm: import("./world.ts").World) {
   }
   const town = new Set();
   for (const [k, v] of cnt) {
-    if (v < 3) continue;
+    if (v < minBuildings) continue;
     const [gx, gz] = k.split(',').map(Number);
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) town.add((gx + i) + ',' + (gz + j));
   }

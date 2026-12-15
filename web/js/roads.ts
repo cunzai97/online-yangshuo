@@ -6,7 +6,7 @@ import { crownShape } from './vegetation.ts';
 
 // 与 pipeline/build_world.py 的 TOWN_X/TOWN_Z 一致: 只有城区才铺人行道
 const TOWN_X = [3200, 6800], TOWN_Z = [-5200, -1200];
-const inTown = (x, z) => x >= TOWN_X[0] && x <= TOWN_X[1] && z >= TOWN_Z[0] && z <= TOWN_Z[1];
+export const inTown = (x, z) => x >= TOWN_X[0] && x <= TOWN_X[1] && z >= TOWN_Z[0] && z <= TOWN_Z[1];
 
 const SW_IN = 0.15;          // 路缘石宽
 const SW_W = 3.85;           // 人行道宽 (SW_IN + SW_W = 4.0 = pipeline 的 SETBACK, 人行道外沿正好贴建筑立面)

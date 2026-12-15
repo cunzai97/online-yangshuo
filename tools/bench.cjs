@@ -40,6 +40,7 @@ async function measure(browser, name) {
   }, sync);
   try {
     const url = new URL(views[name], BENCH_URL);
+    if (!url.searchParams.has('cam')) url.searchParams.set('spawn', 'west');
     url.searchParams.set('verify', '1');
     await page.goto(url.href);
     await page.waitForFunction(() => window.__ready || document.querySelector('#lock').textContent.includes('加载失败'),

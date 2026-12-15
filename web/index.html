@@ -69,6 +69,10 @@
       <button data-key="KeyB" title="走近街边车辆上车，再按一次停车"><svg><use id="travelIcon" href="#bike"/></svg><span id="travel">找车</span><kbd>B</kbd></button>
       <button data-key="KeyV"><svg><use href="#fly"/></svg><span id="flight">飞行</span><kbd>V</kbd></button>
     </div>
+    <details class="rides">
+      <summary>附近空车</summary>
+      <div id="nearbyRides"></div>
+    </details>
     <div class="settings">
       <div class="time" role="group" aria-label="切换时间">
         <button data-key="Digit1"><svg><use href="#sun"/></svg>白天</button>
@@ -113,7 +117,7 @@
     <dt>人物</dt><dd><kbd>I</kbd> 改名、换装　<kbd>L</kbd> 加入或离开同游</dd>
     <dt>视角</dt><dd>点击街景后移动鼠标，<kbd>Esc</kbd> 释放。<kbd>F</kbd> 切换视角，滚轮调远近</dd>
     <dt>步行</dt><dd><kbd>WASD</kbd> 移动　<kbd>Shift</kbd> 跑　<kbd>空格</kbd> 跳　<kbd>C</kbd> 蹲</dd>
-    <dt>骑行</dt><dd><kbd>B</kbd> 走近街边的车上车，再按一次原地停车。<kbd>W/S</kbd> 前进或倒车　<kbd>A/D</kbd> 转向　<kbd>空格</kbd> 刹车。小电驴前进时按住 <kbd>Shift</kbd> 翘头，松开落下。</dd>
+    <dt>骑行</dt><dd><kbd>B</kbd> 走近街边的车上车，再按一次原地停车。<kbd>W/S</kbd> 前进或倒车　<kbd>A/D</kbd> 转向　<kbd>空格</kbd> 刹车。动力车前进时按住 <kbd>Shift</kbd> 翘头，松开落下。</dd>
     <dt>飞行</dt><dd><kbd>V</kbd> 起飞或落地　<kbd>Q/E</kbd> 降低或升高</dd>
     <dt>逛店</dt><dd><kbd>J</kbd> 选店　<kbd>E</kbd> 坐下或起身　<kbd>R</kbd> 开关灯</dd>
     <dt>地图</dt><dd><kbd>M</kbd> 开关地图，滚轮缩放，点击道路传送</dd>

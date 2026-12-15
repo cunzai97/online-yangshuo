@@ -34,7 +34,7 @@ async function test() {
       page.on('console', m=>{if(m.type()==='error') errors.push(m.text())});
       page.on('websocket', s=>sockets.push(s.url()));
       page.on('request', req=>{if (/^https?:/.test(req.url()) && new URL(req.url()).origin!==origin) errors.push(req.url())});
-      await page.goto(origin+'/?verify=1&radius=192&'+query);
+      await page.goto(origin+'/?verify=1&spawn=west&radius=192&'+query);
       await page.waitForFunction(()=>window.__ready || document.querySelector('#lock')?.textContent.includes('加载失败'));
       assert(await page.evaluate(()=>!!window.__ready), errors.join('\n'));
       return page;

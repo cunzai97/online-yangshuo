@@ -28,7 +28,7 @@ async function test() {
       shots.push({label,...record});
       console.log(label,JSON.stringify(record));
     }
-    await page.goto(new URL('?verify=1&mode=day&view=third',BENCH_URL).href);
+    await page.goto(new URL('?verify=1&spawn=west&mode=day&view=third',BENCH_URL).href);
     await ready();
     const vehicle = id=>page.evaluate(id=>__stats.vehicles.nearby.find(v=>v.id===id),id);
     const approach = async id=>{

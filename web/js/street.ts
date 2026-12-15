@@ -309,6 +309,7 @@ export function buildStreet(osm: import("./world.ts").World, ground: import("./w
     });
   }
   const N = npcs.length;
+  const nearWalker = (x:number,z:number) => npcs.some(p=>(p.x-x)**2+(p.z-z)**2<1.8**2);
   const people = createPedestrians(N,surfaceAt);
   if (N) meshes.push(...people.meshes);
   const stats = { lanterns: lanterns.length, npcs: N, visible:0, contacts:0, poles:0, bikes:osm.vehicles.length };
@@ -420,5 +421,5 @@ export function buildStreet(osm: import("./world.ts").World, ground: import("./w
   if (wireV2.length) meshes.push(new THREE.LineSegments(wireGeo2, new THREE.LineBasicMaterial({ color: 0x161616 })));
 
   stats.poles = poles.length;
-  return {meshes, update, illuminate, hitsWalker, lanMat, poolMat, lanMesh, poleMesh, poleSpots, stats};
+  return {meshes, update, illuminate, hitsWalker, nearWalker, lanMat, poolMat, lanMesh, poleMesh, poleSpots, stats};
 }

@@ -68,3 +68,13 @@ for(const slope of [0,-.15,.15]){
   assert(pivot.distanceTo(axle(rear))<1e-6 && axle(front).y>height+.5,'翘头支点不应漂移');
 }
 console.log('OK 转向、回正、压弯、制动俯仰、翘头、行人碰撞和倒车脱离');
+
+for (const [model, kmh, brake] of [['bike',21.6,10],['sport',48,12],['retro',30,8.5],['touring',42,10.5],['scooter',36,10]]) {
+  const drive=makeDrive();
+  const move=(x,z,dx,dz)=>({x:x+dx,z:z+dz,hit:false});
+  const step=keys=>drive.step(model,.05,keys,0,0,0,move).speed;
+  for (let i=0;i<80;i++) step(forward);
+  assert(Math.abs(step(forward)*3.6-kmh)<1e-6,model+' 最高车速');
+  assert(Math.abs(step({Space:true})-(kmh/3.6-brake*.05))<1e-6,model+' 制动');
+}
+console.log('OK 五种车型的最高车速和制动');

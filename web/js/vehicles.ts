@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import type { VehicleSite, Blocked } from './world.ts';
-import { front, rear } from './ride.ts';
+import { front, rear, modelOf, models, type Model } from './ride.ts';
 
 const upright = {lifting:false, wheelie:0, speed:0, lean:0, pitch:0, steer:0};
-export type Vehicle = VehicleSite & {rider:string|null; pedal:number} & typeof upright;
+export type Vehicle = VehicleSite & {model:Model; rider:string|null; pedal:number} & typeof upright;
 export type VehicleChange = Pick<Vehicle,'id'|'x'|'z'|'yaw'|'rider'>;
 export type Fleet = ReturnType<typeof makeVehicles>;
 const reach = 2.4;
-const labels = {bike:'自行车',scooter:'小电驴'};
+
 
 // 两轮之间的线段同时用于车辆碰撞、下车选点和行人避让。
 export function distanceSq(v:Vehicle,x:number,z:number) {
@@ -18,7 +18,7 @@ export function distanceSq(v:Vehicle,x:number,z:number) {
 
 // ID 对应离线清单下标。单人街景和房间各自保留停车位置，换房不携带车辆。
 export function makeVehicles(sites:VehicleSite[], blocked:Blocked) {
-  const create = ():Vehicle[] => sites.map(site=>({...site,rider:null,pedal:0,...upright}));
+  const create = ():Vehicle[] => sites.map(site=>({...site,model:modelOf(site),rider:null,pedal:0,...upright}));
   const solo = create();
   let all = solo, self = 'local';
   let mounted:Vehicle|null = null;
@@ -53,7 +53,7 @@ export function makeVehicles(sites:VehicleSite[], blocked:Blocked) {
     const travel = -(nx-v.x)*Math.sin(yaw)-(nz-v.z)*Math.cos(yaw);
     v.pedal -= travel*1.48;
     if (dt>0) {
-      const speed = THREE.MathUtils.clamp(travel/dt,-1.8,10);
+      const speed = THREE.MathUtils.clamp(travel/dt,-1.8,models[v.model].max);
       const delta = yaw-v.yaw;
       const rate = Math.atan2(Math.sin(delta),Math.cos(delta))/dt;
       const lean = THREE.MathUtils.clamp(Math.atan(speed*rate/9.81),-.38,.38);
@@ -132,13 +132,35 @@ export function vehicleHints(fleet:Fleet) {
   const button = document.querySelector<HTMLButtonElement>('nav [data-key="KeyB"]');
   const label = document.getElementById('travel');
   const icon = document.getElementById('travelIcon');
-  function directions(x:number,z:number,yaw:number) {
-    const v = fleet.closest;
-    if (!v) return '附近没有空车';
+  function bearingTo(v:Vehicle,x:number,z:number,yaw:number) {
     const dx = v.x-x, dz = v.z-z;
     const bearing = Math.round((Math.atan2(dx,-dz)+yaw)/(Math.PI/4));
     const dir = ['前方','右前方','右侧','右后方','身后','左后方','左侧','左前方'][(bearing%8+8)%8];
-    return dir+'约 '+Math.max(1,Math.round(Math.hypot(dx,dz)))+' 米有'+labels[v.kind]+'，走近后上车';
+    return dir+'约 '+Math.max(1,Math.round(Math.hypot(dx,dz)))+' 米';
+  }
+  function directions(x:number,z:number,yaw:number) {
+    const v = fleet.closest;
+    return v ? bearingTo(v,x,z,yaw)+'有'+models[v.model].name+'，走近后上车' : '附近没有空车';
+  }
+  function list(x:number,z:number,yaw:number) {
+    const rows = document.getElementById('nearbyRides');
+    rows.replaceChildren();
+    for (const key of Object.keys(models) as Model[]) {
+      const model=models[key];
+      let best:Vehicle|null=null, d=Infinity;
+      for (const v of fleet.all) {
+        if (v.rider || v.model!==key) continue;
+        const dist=(v.x-x)**2+(v.z-z)**2;
+        if(dist<d){ best=v; d=dist; }
+      }
+      const row=document.createElement('div');
+      row.style.setProperty('--paint','#'+model.paint.toString(16).padStart(6,'0'));
+      row.textContent=model.name;
+      const distance=document.createElement('span');
+      distance.textContent=best ? bearingTo(best,x,z,yaw) : '暂无空车';
+      row.append(distance);
+      rows.append(row);
+    }
   }
   function update(walking:boolean,waiting:boolean) {
     const car = fleet.mounted, near = fleet.nearest;
@@ -150,12 +172,12 @@ export function vehicleHints(fleet:Fleet) {
     if (icon.getAttribute('href') !== href) icon.setAttribute('href',href);
     hint.hidden = !!car || !walking || !near || waiting;
     if (hint.hidden) return;
-    const title = '骑上'+labels[near.kind];
+    const title = '骑上'+models[near.model].name;
     const span = hint.querySelector('span');
     if (span.textContent !== title) {
       span.textContent = title;
       hint.querySelector('use').setAttribute('href','#'+near.kind);
     }
   }
-  return {update,directions};
+  return {update,directions,list};
 }

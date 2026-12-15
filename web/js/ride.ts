@@ -2,6 +2,18 @@ import type * as THREE from 'three';
 import { clamp, lerp } from './util.ts';
 
 export type Ride = 'walk' | 'bike' | 'scooter';
+// 联机仍只同步既有车号，款式和性能由车号稳定决定。
+export const models = {
+  sport:   {name:'夜焰运动踏板',paint:0xfa4826, max:48/3.6, acceleration:6.6, brake:12},
+  retro:   {name:'桂花复古踏板',paint:0xffbf46, max:30/3.6, acceleration:3.8, brake:8.5},
+  touring: {name:'山野旅行摩托',paint:0x4472bb, max:42/3.6, acceleration:4.7, brake:10.5},
+  scooter: {name:'薄荷小电驴',paint:0x35c8bd, max:10, acceleration:5, brake:10},
+  bike:    {name:'自行车',paint:0xffa827, max:6, acceleration:3.5, brake:10},
+};
+export type Model = keyof typeof models;
+const motors = ['sport','retro','touring','scooter'] as const;
+export const modelOf = (v:{id:number;kind:'bike'|'scooter'}):Model =>
+  v.kind==='bike' ? 'bike' : motors[Math.floor(v.id/2)%motors.length];
 type Move = (x:number, z:number, dx:number, dz:number) => {x:number, z:number, hit:boolean};
 
 // 沿车身布置三个半径 38 cm 的碰撞探头，共用步行的 Rapier 扫掠。
@@ -12,13 +24,13 @@ export function willFit(x:number, z:number, yaw:number, move:Move) {
 
 export function makeDrive() {
   let speed = 0, steering = 0;
-  function step(ride:Ride, dt:number, keys:Record<string,boolean>, x:number, z:number, yaw:number, move:Move, mouseTurn = 0) {
-    const bike = ride === 'bike';
+  function step(ride:Model|'walk', dt:number, keys:Record<string,boolean>, x:number, z:number, yaw:number, move:Move, mouseTurn = 0) {
+    const spec = ride==='walk' ? null : models[ride];
     const throttle = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
     const keysTurn = (keys.KeyA || keys.ArrowLeft ? 1 : 0) - (keys.KeyD || keys.ArrowRight ? 1 : 0);
-    const target = keys.Space || ride === 'walk' ? 0 : throttle > 0 ? (bike ? 6 : 10) : throttle * 1.8;
+    const target = keys.Space || !spec ? 0 : throttle > 0 ? spec.max : throttle * 1.8;
     const drag = 1.45 + .013*speed*speed;
-    const acceleration = keys.Space ? 10 : speed * target < 0 ? 8 : !target ? drag : bike ? 3.5 : 5;
+    const acceleration = keys.Space ? (spec?.brake ?? 10) : speed * target < 0 ? 8 : !target ? drag : spec.acceleration;
     const previous = speed;
     speed += clamp(target - speed, -acceleration*dt, acceleration*dt);
     const v = (previous+speed)/2, distance = v*dt;
@@ -49,7 +61,7 @@ export function makeDrive() {
       }
       x = nx; z = nz; yaw = next;
     }
-    const lifting = ride === 'scooter' && throttle > 0 && speed >= 1.5 && !keys.Space &&
+    const lifting = !!spec && ride !== 'bike' && throttle > 0 && speed >= 1.5 && !keys.Space &&
       !!(keys.ShiftLeft || keys.ShiftRight || keys.touchLift);
     return {x, z, yaw, speed, lifting};
   }

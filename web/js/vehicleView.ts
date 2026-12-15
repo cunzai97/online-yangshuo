@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { front, rear, placeOnWheels, scooterRadius } from './ride.ts';
+import { front, rear, placeOnWheels, scooterRadius, models, type Model } from './ride.ts';
 import type { Vehicle } from './vehicles.ts';
 
 type Point = [number, number, number];
-function build(kind:Vehicle['kind']) {
-  const bike = kind === 'bike';
+function build(model:Model) {
+  const bike = model === 'bike';
   const r = bike ? .325 : scooterRadius;
-  const paint = bike ? 0xffa827 : 0x35c8bd, cream = 0xffe8b6, leather = 0x763f2c;
+  const paint = models[model].paint, cream = 0xffe8b6, leather = 0x763f2c;
   const black = 0x232435, steel = 0xb6c6cd, red = 0xff4025;
   // 车身、轮组和曲柄各自合并，颜色烘进顶点，不为每个零件增加绘制调用。
   const parts:THREE.BufferGeometry[] = [];
@@ -145,9 +145,9 @@ function makeBatches(scene:THREE.Scene, vehicles:Vehicle[]) {
     meshes.push(mesh);
     return mesh;
   }
-  function group(kind:Vehicle['kind']) {
-    const n = vehicles.filter(v=>v.kind === kind).length;
-    const {r,body,wheel,crank,distant} = build(kind);
+  function group(model:Model) {
+    const n = vehicles.filter(v=>v.model === model).length;
+    const {r,body,wheel,crank,distant} = build(model);
     return {r, body:batch(body,n), wheel:batch(wheel,n*2), crank:crank && batch(crank,n), distant:batch(distant,n)};
   }
   const canvas = document.createElement('canvas');
@@ -160,7 +160,9 @@ function makeBatches(scene:THREE.Scene, vehicles:Vehicle[]) {
   const shadow = batch(new THREE.PlaneGeometry(1.02,2.65).rotateX(-Math.PI/2).translate(0,.02,-.12),vehicles.length,
     new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(canvas), transparent:true, depthWrite:false,
       polygonOffset:true, polygonOffsetFactor:-2, polygonOffsetUnits:-2}));
-  return {meshes,shadow,bike:group('bike'),scooter:group('scooter')};
+  const groups = new Map<Model,ReturnType<typeof group>>();
+  for (const {model} of vehicles) if (!groups.has(model)) groups.set(model,group(model));
+  return {meshes,shadow,groups};
 }
 
 export function makeVehicleView(scene:THREE.Scene, surfaceAt:(x:number,z:number)=>number) {
@@ -179,7 +181,7 @@ export function makeVehicleView(scene:THREE.Scene, surfaceAt:(x:number,z:number)
       const dist2 = camera.position.distanceToSquared(bounds.center);
       if (dist2 > 110*110 || !frustum.intersectsSphere(bounds)) continue;
       frame.updateMatrix();
-      const {body,wheel,crank,distant,r} = batches[v.kind];
+      const {body,wheel,crank,distant,r} = batches.groups.get(v.model)!;
       if (dist2 > 20*20) {
         distant.setMatrixAt(distant.count++,frame.matrix);
         continue;

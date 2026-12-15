@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { makeCollision, findSpawn } from './js/world.ts';
+import { townSpawn } from './js/spawn.ts';
 import { openWorld, streamTiles } from './js/tiles.ts';
 import { makeGraphics } from './js/graphics.ts';
 import { makeAtmosphere } from './js/atmosphere.ts';
@@ -7,7 +8,7 @@ import { makeWater } from './js/water.ts';
 import { makePhysics } from './js/physics.ts';
 import { makeOnline } from './js/online.ts';
 import { makePlayer } from './js/player.ts';
-import { makeDrive, willFit } from './js/ride.ts';
+import { makeDrive, models, willFit } from './js/ride.ts';
 import { makeVehicles, vehicleHints, type Vehicle } from './js/vehicles.ts';
 import { makeVehicleView } from './js/vehicleView.ts';
 import { makeProfilePanel, readProfile } from './js/profile.ts';
@@ -325,7 +326,11 @@ async function main() {
   const SPD_WALK = 2.4, SPD_RUN = 5.0, SPD_CROUCH = 1.0;
   const GRAV = -16.5, JUMP_V = 4.3;
   let mode = 'walk';
-  let {x:px, z:pz, yaw:yawW} = findSpawn(osm,blocked);
+  const fixedStart = params.get('spawn')==='west' || params.get('cam') ||
+    sites.some(site=>site.slug===params.get('shop'));
+  const start = fixedStart ? null : townSpawn(osm,roads,
+    (x,z,r)=>insideBuilding(x,z,r)||insideFurniture(x,z,r),street.nearWalker);
+  let {x:px, z:pz, yaw:yawW} = start ?? findSpawn(osm,blocked);
   let py = 0, pitchW = -.05;
   // 相机朝向向鼠标目标缓动, 转头有重量而不是 1:1 跟手
   let viewYaw = yawW, viewPitch = pitchW;
@@ -467,9 +472,10 @@ async function main() {
       vy = jumpOff = landDip = 0; onGround = true;
       player.state.third = true;
       const touch = matchMedia('(pointer:coarse)').matches;
-      notify(car.kind === 'scooter'
-        ? (touch ? '前进时按住「翘头」，松开落下' : '小电驴 · 前进时按住 Shift 翘头 · 空格刹车')
-        : (touch ? '自行车 · 点车速表下车' : '自行车 · 空格刹车 · B 停车下车'));
+      const spec = models[car.model];
+      notify(spec.name + (car.kind==='bike'
+        ? (touch ? ' · 点车速表下车' : ' · 空格刹车 · B 下车')
+        : ' · '+Math.round(3.6*spec.max)+' km/h · '+(touch ? '按住「翘头」' : 'Shift 翘头')));
     }
     player.setRide(car?.kind ?? 'walk');
     updateHud();
@@ -541,6 +547,7 @@ async function main() {
       case 'Tab':
         release();
         document.getElementById('place').textContent = hudStreet.textContent;
+        hints.list(mode==='walk'?px:camera.position.x,mode==='walk'?pz:camera.position.z,mode==='walk'?viewYaw:startYaw);
         menu.showModal();
         return;
       case 'KeyJ': release(); directory.showModal(); return;
@@ -613,7 +620,7 @@ async function main() {
       const lastX = px, lastZ = pz;
       const rx = Math.cos(yawW), rz = -Math.sin(yawW);
       if (riding) {
-        const step = drive.step(riding.kind,dt,keys,px,pz,yawW,move,mouseTurn);
+        const step = drive.step(riding.model,dt,keys,px,pz,yawW,move,mouseTurn);
         mouseTurn = 0;
         fleet.drive(riding,step.x,step.z,step.yaw,dt,step.lifting);
         px = riding.x; pz = riding.z; yawW = riding.yaw;

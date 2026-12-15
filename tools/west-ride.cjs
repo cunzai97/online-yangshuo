@@ -104,7 +104,7 @@ async function test(){
     const epoch=Date.now();
     await page.clock.install({time:epoch});
     await page.clock.pauseAt(epoch+1000);
-    await page.goto(new URL('?view=third&mode=dusk&radius=192&verify=1&gfx='+GFX,BENCH_URL).href);
+    await page.goto(new URL('?spawn=west&view=third&mode=dusk&radius=192&verify=1&gfx='+GFX,BENCH_URL).href);
     const deadline=Date.now()+100000;
     while(!await page.evaluate(()=>window.__ready && window.eye && !__stats.tiles.pending)){
       assert(!errors.length && Date.now()<deadline,'未就绪 '+errors.join(' '));

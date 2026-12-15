@@ -29,8 +29,7 @@ export interface Front {
 
 // 建筑碰撞: 16m 网格 + 多边形射线法(比 AABB 准, L 形/凹形楼不会把空地也堵死)
 const OFF8 = [[1, 0], [0.707, 0.707], [0, 1], [-0.707, 0.707], [-1, 0], [-0.707, -0.707], [0, -1], [0.707, -0.707]];
-export function makeCollision(buildings: Footprint[]) {
-  const CS = 16;
+export function makeCollision(buildings: Footprint[], CS = 16) {
   const grid = new Map();
   const polys = [];
   for (const b of buildings) {

@@ -17,7 +17,7 @@ async function test() {
     page.setDefaultTimeout(90000);
     const v = ()=>page.keyboard.press('v');
     async function open(cam='') {
-      await page.goto(new URL('?view=third&mode=day&verify=1&radius=192'+(cam?'&cam='+cam:''),BENCH_URL).href);
+      await page.goto(new URL('?view=third&mode=day&verify=1&radius=192'+(cam?'&cam='+cam:'&spawn=west'),BENCH_URL).href);
       await page.waitForFunction(()=>window.__ready || document.querySelector('#lock')?.textContent.includes('加载失败'));
       assert(await page.evaluate(()=>!!window.__ready),errors.join('\n'));
       return page.evaluate(()=>__stats.spawn);

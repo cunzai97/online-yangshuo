@@ -5,6 +5,10 @@ import {gunzipSync} from 'node:zlib';
 import {Ray,Vector3} from 'three';
 import {makeGround} from '../web/js/terrain.ts';
 import {prepareRoads} from '../web/js/roads.ts';
+import {makeCollision} from '../web/js/world.ts';
+import {townSpawn} from '../web/js/spawn.ts';
+import {distanceSq} from '../web/js/vehicles.ts';
+import {rng} from '../web/js/util.ts';
 
 const read = name=>readFileSync('dist/world/'+name);
 const data = gunzipSync(read(JSON.parse(read('manifest.json')).base));
@@ -71,3 +75,25 @@ for (const name of ['桂花路','叠翠路']) {
   assert(samples>0 && peak<.08,name+' 车道高度跳变 '+peak);
   console.log('OK',name,samples,'次相邻采样，最大高差（厘米）',Math.round(peak*1000)/10);
 }
+
+// 按实际河道断面和两轮间的车身线段复核，不依赖出生选择时的水域粗格和车辆包围圈。
+const blocked=makeCollision(osm.buildings).blocked;
+const river=makeCollision(osm.rivers.flatMap(({L,R})=>
+  L.slice(1).map((p,i)=>({p:[L[i],p,R[i+1],R[i]]})))).blocked;
+const random=rng(24837), cells=new Set();
+for(let i=0;i<128;i++) {
+  const start=townSpawn(osm,roads,blocked,()=>false,random);
+  assert(start,'城内没有可用的出生点');
+  const {x,z,yaw}=start;
+  assert(x>=3200 && x<=6800 && z>=-5200 && z<=-1200);
+  cells.add(Math.floor(x/120)+','+Math.floor(z/120));
+  for(let d=-4;d<=6;d+=.5) {
+    const u=x-Math.sin(yaw)*d, v=z-Math.cos(yaw)*d;
+    assert(roads.walkAt(u,v)>0 && !blocked(u,v,.38) && !river(u,v,.38),'出生点周围不可走');
+    assert(!osm.vehicles.some(car=>distanceSq(car,u,v)<.64**2),'出生点附近有车辆挡路');
+  }
+}
+assert(cells.size>=5,'出生范围过于集中');
+assert.equal(townSpawn(osm,roads,()=>true,()=>false,random),null);
+assert.equal(townSpawn(osm,roads,blocked,()=>true,random),null);
+console.log('OK 城内随机出生，覆盖街区网格',cells.size);
