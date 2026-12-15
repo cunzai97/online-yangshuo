@@ -1,0 +1,61 @@
+tools/bench.cjs
+  s_8378de77556127::t_2ee75e59b4299c 43
+web/index.html
+  s_8378de77556127::t_74048e6231019f 72-75,120
+web/ui.css
+  s_8378de77556127::t_74048e6231019f 50-55
+web/js/street.ts
+  s_8378de77556127::t_2ee75e59b4299c 312,424
+web/js/terrain.ts
+  s_8378de77556127::t_2ee75e59b4299c 27-28,39
+web/js/ride.ts
+  s_8378de77556127::t_74048e6231019f 5
+  s_8378de77556127::t_2ee75e59b4299c 6-16,27-28,31,33,64
+tools/street.mjs
+  s_8378de77556127::t_2ee75e59b4299c 8-11,78-99
+tools/landing.cjs
+  s_8378de77556127::t_2ee75e59b4299c 20
+web/js/vehicleView.ts
+  s_8378de77556127::t_74048e6231019f 3,7-8,10,148-150,163-165,184
+tools/tour.cjs
+  s_8378de77556127::t_2ee75e59b4299c 31
+web/js/vehicles.ts
+  s_8378de77556127::t_2ee75e59b4299c 3,6,10,21,56,135,139-163,175,182
+web/main.ts
+  s_8378de77556127::t_2ee75e59b4299c 3,11,329-333,475-478,550,623
+web/js/world.ts
+  s_8378de77556127::t_2ee75e59b4299c 32
+tools/online.cjs
+  s_8378de77556127::t_2ee75e59b4299c 37
+web/js/roads.ts
+  s_8378de77556127::t_2ee75e59b4299c 9
+tools/west-ride.cjs
+  s_8378de77556127::t_2ee75e59b4299c 107
+web/js/spawn.ts
+  s_8378de77556127::t_2ee75e59b4299c 1-46
+README.md
+  s_8378de77556127::t_74048e6231019f 36-38
+  s_8378de77556127::t_2ee75e59b4299c 68-70,77,91
+tools/driving.mjs
+  s_8378de77556127::t_b41cbfd1c60485 71-80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "4e27d94d9b3cd6fc520c26449848dd9fe1f7f5ae",
+  "prompts": {},
+  "sessions": {
+    "s_8378de77556127": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27986-c296-7162-9ce3-c3d4ddec9d8e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2ee75e59b4299c": 4,
+    "t_74048e6231019f": 4
+  }
+}
